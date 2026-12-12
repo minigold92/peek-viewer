@@ -18,6 +18,7 @@ body { font: 15px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD 
 
 /* markdown */
 .md { max-width: 920px; margin: 0 auto; padding: 28px 36px 80px; word-wrap: break-word; }
+@media (max-width: 600px) { .md { padding: 18px 16px 48px; } }
 .md h1, .md h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
 .md h1 { font-size: 1.9em; margin: 0.4em 0 0.6em; }
 .md h2 { font-size: 1.45em; margin: 1.6em 0 0.7em; }

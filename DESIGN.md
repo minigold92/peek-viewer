@@ -168,3 +168,62 @@ peek ping | version | help
   ⇧·⌘ 클릭은 다른 칸, j/k Enter Esc. 아래는 파일 열기·자동 전환·항상 위. ⌘F는 팔레트. 폴더에서 보기·경로 복사 버튼은 숨기고 우클릭·팔레트로.
   넓은 창과 좁은 창의 사이드바 접힘 상태는 따로 기억한다.
 - 창이 세로로 길면(높이 > 폭) 나란히 보기는 위아래로 나뉘고, 문구도 "위 칸·아래 칸", "위아래 바꾸기"가 된다.
+
+## 8. 모바일 웹 (v0.4)
+
+폰(Herdr 모바일을 쓰는 중)에서 peek 목록·미리보기·메모를 쓴다. Mac·Windows의 peek 앱이 서버이고, Tailscale이 tailnet 안에서만 HTTPS로 중계한다. 결정: 접속은 `tailscale serve`, 폰의 HTML은 JS 허용·네트워크 요청 차단, 알림 없이 링크로 연다.
+
+### 8.1 켜고 끄기
+- 기본 꺼짐. 메뉴 "폰에서 보기(Tailscale)" 토글, CLI `peek mobile [on|off|status] [--json]`(IPC `mobile {"action":"on"|"off"|"status"}`). 상태는 `settings.mobile`에 저장해 다음 실행 때 다시 켠다.
+- 켜기: (1) `tailscale status --json`으로 이 기기의 MagicDNS 이름(`Self.DNSName`)과 소유자 로그인(`User[Self.UserID].LoginName`)을 얻는다. Tailscale이 없거나 로그아웃이면 실패(`code: "unavailable"`, 이유 문구). (2) `127.0.0.1`의 빈 포트에 HTTP 서버를 연다. (3) `tailscale serve --bg --https=443 --set-path /peek http://127.0.0.1:<port>/<secret>`(serve가 `/peek`를 떼고 `/<secret>`을 붙여 넘긴다). `<secret>`은 peek 홈 `mobile-secret`(0600, 32바이트 hex, 한 번 만들고 유지).
+- 끄기: `tailscale serve --https=443 --set-path /peek off`, 서버 닫기. 앱 종료 때도 끈다(설정은 켜짐 유지). 443의 다른 경로 설정은 건드리지 않는다. `/peek`가 다른 대상이면 덮어쓰지 않고 실패한다. 443이 Funnel(인터넷 공개)이면 켜지 않는다.
+- 왜 443의 경로인가: tailnet ACL은 보통 폰→PC를 443(과 22) 정도만 연다. 처음엔 전용 포트 7447을 썼지만 실제 ACL에서 폰이 닿지 못해 바꿨다(2026-12-13 확인).
+- 주소: `https://<DNSName>/peek/`(`/peek`는 `/peek/`로 보냄). 항목 링크 `https://<DNSName>/peek/i/<id>`.
+- `status` 결과: `{"enabled":bool,"url":str|null,"owner":str|null,"error":str|null}`.
+
+### 8.2 인증
+- 서버는 `/<secret>/` 아래 요청만 받는다(아니면 404). 로컬의 다른 프로세스가 포트만 알아서는 못 들어오게 하는 장치다. `Host` 헤더가 이 기기의 MagicDNS 이름이어야 한다(serve는 브라우저의 Host를 그대로 넘긴다).
+- `Tailscale-User-Login` 헤더가 소유자 로그인과 같아야 한다(아니면 403). 이 헤더는 `tailscale serve`가 tailnet 사용자에게 붙인다. 태그 기기·공유받은 남의 기기는 통과하지 못한다.
+- 상태를 바꾸는 요청(POST)은 `X-Peek-Token` 헤더가 필요하다. UI가 `GET /api/session`으로 받는 토큰(앱 실행마다 새로 만듦). 산출물 페이지는 다른 출처라 이 응답을 읽을 수 없다.
+- 모든 API 응답: `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, JSON은 `application/json`.
+
+### 8.3 경로 (`/<secret>` 접두어 생략, tailscale serve가 붙여 줌)
+| 경로 | 내용 |
+|---|---|
+| `GET /`, `GET /i/<id>` | 모바일 UI(같은 HTML, 클라이언트가 경로를 보고 항목을 연다) |
+| `GET /ui/*` | UI 정적 파일(`app/mobile/`), `manifest.webmanifest`, 아이콘 |
+| `GET /api/session` | `{"token","owner","host","version"}` |
+| `GET /api/state` | `{"sessions":[…],"items":{id: item},"order":[id…],"notes":{id:[note…]}}` 데스크톱 `state`와 같은 항목 모양(7.2), 메모는 항목별 최근 20개 |
+| `GET /api/events` | SSE. `event: state`(목록이 바뀜, 본문 없음), `event: note`(note JSON), 25초마다 `: ping` |
+| `POST /api/note` | `{"id","text","revision"?}` → 데스크톱 메모와 같은 저장·`peek notes` 전달. 20000자 제한 |
+| `POST /api/read` | `{"id"}` 안 읽음 해제 |
+| `GET /a/<id>/[r<rev>/]<rel>` | 산출물 파일(8.4) |
+| `GET /v/<id>[?rev=N]` | 산출물을 보여 주는 페이지(8.4) |
+
+### 8.4 산출물 보기와 보안
+- 폰 브라우저는 사설망 차단을 할 수 없다. 그래서 산출물 응답에는 모두 다음 헤더를 붙인다:
+  `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' <이 서버> <CDN 목록> blob:; style-src 'unsafe-inline' <이 서버> <CDN 목록>; img-src <이 서버> https: data: blob:; font-src <이 서버> <CDN 목록> data:; media-src <이 서버> https: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`
+  (CDN 목록: jsdelivr, unpkg, cdnjs, esm.sh, skypack, tailwindcss, Google Fonts, d3js.org, plot.ly)
+  - `sandbox`(allow-same-origin·allow-popups 없음): 출처가 불투명해져 UI의 토큰·저장소에 닿지 못하고, CSP 밖으로 나가는 팝업을 못 연다. 산출물 안 링크의 새 창 열기는 폰에서 동작하지 않는다.
+  - `connect-src 'none'`: fetch·XHR·WebSocket·EventSource 금지. 차트·CDN 스크립트·이미지는 된다. API를 부르는 페이지는 폰에서는 동작하지 않는다(데스크톱에서는 된다).
+  - UI 응답: `default-src 'self'` 계열 CSP, `frame-ancestors 'none'`, `Cross-Origin-Opener-Policy: same-origin`.
+  - 남는 위험: (1) 이미지·미디어는 아무 https 주소나 불러올 수 있어 tailnet·LAN 주소로 응답을 읽지 못하는 GET은 보낼 수 있다. (2) 산출물 iframe이 스스로 다른 사이트로 이동하면 그 페이지에는 이 CSP가 없다(UI 창은 바꾸지 못한다). (3) 같은 Mac의 다른 OS 사용자가 Tailscale serve 설정에서 시크릿을 읽을 수 있는 설치 형태라면 로컬 포트로 들어올 수 있다. 여러 사람이 쓰는 Mac은 보호 범위 밖이다.
+- 서비스 거부 방지: SSE 연결 8개 상한(넘으면 가장 오래된 것을 끊음), `/v` 텍스트 렌더 동시 2개(넘으면 503), POST 본문 128 KB, `Tailscale-Funnel-Request` 헤더가 있으면 403.
+- 파일 해석은 데스크톱과 같은 규칙(`resolveInRoot`: 폴더 밖·숨김·심볼릭 링크 탈출 금지)을 쓴다. 목록에 있는 항목만 서빙한다. URL 항목(`http://…`)은 폰에서 열지 않고 "데스크톱에서만" 안내.
+- `/v/<id>`: 종류별 보기.
+  - html: 산출물 파일을 그대로(위 CSP). UI는 `<iframe sandbox="allow-scripts">`로 넣는다.
+  - markdown·text·csv·json·log: 서버가 파일 내용을 페이지 안에 JSON으로 넣고(fetch 없이), 데스크톱 `viewer.js`·`viewer.css`·vendor 라이브러리를 그대로 쓴다. 크기 한도는 데스크톱과 같다(텍스트 3 MiB, CSV 20 MiB 앞부분).
+  - image·video·audio: 단순 페이지(`<img>`/`<video controls playsinline>`/`<audio>`), 파일은 `/a/…`에서 Range 지원.
+  - pdf: `/a/<id>/<file>.pdf`를 그대로(브라우저 PDF 보기). UI는 iframe 대신 새 탭으로 연다.
+- 버전: `?rev=N`이면 보관된 사본(데스크톱 `revFile`)을 쓴다.
+
+### 8.5 화면 (폰 세로 기준)
+- 첫 화면: 세션별 묶음 목록(아바타·이름·프로젝트, 초록 live·노랑 메모 대기·파랑 안 읽음 점), 항목은 배지·제목·시간. 위에 검색창.
+- 항목 화면: 위 바(뒤로, 배지, 제목, 버전 `rN ▾`), 가운데 산출물(가득 채움), 아래 메모 입력(보내기). 보낸 메모는 그 위에 작게 쌓인다.
+- 바뀐 파일은 SSE `state`로 알고 보던 항목의 버전이 오르면 다시 불러온다.
+- `/i/<id>`로 들어오면 그 항목 화면에서 시작한다(Herdr 모바일에서 링크를 누를 때).
+- 라이트·다크(prefers-color-scheme), 노치 안전 영역(`env(safe-area-inset-*)`), 홈 화면 추가(manifest, apple-touch-icon). 화면 문구는 한국어.
+
+### 8.6 에이전트 연결
+- 모바일이 켜져 있으면 `show` 결과 항목에 `"mobile_url":"https://<DNSName>/peek/i/<id>"`를 넣는다. CLI 사람용 출력은 그 줄 끝에 `· phone: <url>`.
+- 스킬: "결과에 `mobile_url`이 있으면 답에 그 링크를 함께 적는다(사람이 폰에서 볼 수 있게)."

@@ -36,6 +36,7 @@
 | **메모가 에이전트에게** | 미리보기 아래에 메모를 쓰고 보내기를 누르세요. `peek notes --wait`로 기다리던 에이전트가 JSON으로 받아 이어서 고칩니다. |
 | **안전하지만 막혀 있지 않게** | 페이지의 JS와 인터넷 접속은 됩니다. 내 컴퓨터, 사내망, `.env`, 폴더 밖 파일에는 닿지 못합니다. |
 | **터미널 옆에 붙여서** | `peek dock`이 터미널 창을 줄이고 그 옆에 peek을 붙입니다. 창이 좁으면 목록이 아이콘 레일로 바뀌고, 나란히 보기는 위아래로 나뉩니다. |
+| **폰에서도** | `peek mobile on`을 켜면 폰으로 에이전트와 일할 때 목록·미리보기·메모를 Tailscale로 폰에서 씁니다. |
 
 ## 메모 주고받기
 
@@ -101,6 +102,7 @@ peek deck.html --wait --json                 # 다 뜨면 콘솔 오류 받기
 | `peek list [--all]` | 이 세션(또는 전체)의 항목을 id, 종류, 버전, 안 읽음 여부와 함께 보여 줍니다. |
 | `peek dock [--side left] [--ratio 0.3] [--toggle\|--off]` | 다른 앱 창(기본은 Herdr) 옆에 peek을 붙이고, 그 창은 자리를 내주도록 줄입니다. |
 | `peek pull 호스트:경로` | SSH 호스트에서 파일을 가져와 띄웁니다. |
+| `peek mobile [on\|off\|status]` | Tailscale로 폰에서 목록을 볼 수 있게 합니다([폰에서 보기](#폰에서-보기)). |
 | `peek open` · `ping` · `version` | 창 보이기 · 앱이 떠 있는지 확인 · 버전 출력 |
 
 띄울 때 쓰는 옵션: `--focus`(창을 앞으로 가져오고 그 항목으로 바꿈), `--session 이름`(항목을 한 이름으로 묶음),
@@ -159,6 +161,26 @@ macOS에서는 `peek` 명령이 다른 앱 창을 직접 옮깁니다. 그래서
 ```json
 "cmd-shift-v": "mod.open:dock-peek"
 ```
+
+## 폰에서 보기
+
+<img src="docs/images/phone.png" alt="폰에서 본 peek: 에이전트별 목록, 폰에서 메모를 보낸 HTML 대시보드, Markdown 설계 문서">
+
+자리를 비우고 폰으로 에이전트와 이야기할 때(예: [Herdr](https://herdr.dev/mobile/) 모바일 앱) peek의 목록·미리보기·메모를
+[Tailscale](https://tailscale.com)로 폰에서 그대로 쓸 수 있습니다. 내 tailnet 안에서만 열립니다.
+
+1. 컴퓨터와 폰에 Tailscale을 설치하고 같은 계정으로 로그인합니다.
+2. peek 메뉴에서 **폰에서 보기 (Tailscale)** 를 켜거나 `peek mobile on`을 실행합니다.
+3. 폰에서 `https://<컴퓨터 이름>.<tailnet>.ts.net/peek/`을 엽니다. 홈 화면에 추가해 두면 앱처럼 쓸 수 있습니다.
+
+켜 두면 `peek`이 파일마다 폰용 링크(`· phone: https://…/peek/i/<id>`)를 찍어 주고, 에이전트가 그 링크를 답에 함께
+적어 줍니다. 터미널에서 바로 눌러 열면 됩니다. 폰에서 보낸 메모도 데스크톱 메모처럼 `peek notes --wait`로 전달됩니다.
+
+- 내 Tailscale 계정만 들어올 수 있습니다. 태그 기기나 다른 사람이 공유한 기기는 거절합니다.
+- peek은 `tailscale serve`의 443 포트에 `/peek` 경로 하나만 더하고 다른 경로는 건드리지 않습니다. 443을 Funnel로
+  인터넷에 공개하고 있으면 켜지지 않습니다.
+- 폰에서는 HTML의 JS와 CDN 스크립트는 동작하지만 네트워크 요청(`fetch`, XHR, WebSocket)은 막습니다. 폰 브라우저는
+  사내망·tailnet 접근을 따로 막을 수 없기 때문입니다. 새 창 띄우기도 되지 않습니다.
 
 ## 보안 모델
 

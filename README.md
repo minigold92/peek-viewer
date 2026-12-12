@@ -36,6 +36,7 @@ file, refresh after every change, and lose track of which agent made what. peek 
 | **Notes go back to the agent** | Type under the preview and press Send. An agent waiting on `peek notes --wait` receives it as JSON and keeps working.          |
 | **Safe without being crippled** | Pages run JavaScript and reach the internet, but not your machine, your network, `.env` files or anything outside their folder. |
 | **Sits beside your terminal** | `peek dock` narrows the terminal and puts peek next to it. Narrow windows switch to an icon rail and stack split panes vertically. |
+| **And on your phone**       | `peek mobile on` serves the list, previews and notes to your phone over Tailscale, for when you talk to agents from your phone. |
 
 ## Notes, round trip
 
@@ -101,6 +102,7 @@ and treat the notes as review comments.
 | `peek list [--all]` | Items in this session (or all), with id, kind, revision and unread state. |
 | `peek dock [--side left] [--ratio 0.3] [--toggle\|--off]` | Put peek beside another app's window (Herdr by default) and narrow that window to make room. |
 | `peek pull HOST:PATH` | Copy a file from an SSH host and show it. |
+| `peek mobile [on\|off\|status]` | Serve the list to your phone over Tailscale ([On your phone](#on-your-phone)). |
 | `peek open` · `ping` · `version` | Show the window · check the app is up · print the version. |
 
 Options for `show`: `--focus` (bring the window forward and switch to the item), `--session NAME` (group items under
@@ -159,6 +161,28 @@ it from (your terminal), not peek's. Without it, peek floats over the terminal's
 ```json
 "cmd-shift-v": "mod.open:dock-peek"
 ```
+
+## On your phone
+
+<img src="docs/images/phone.png" alt="peek on a phone: the list grouped by agent, an HTML dashboard with a note sent from the phone, and a Markdown design doc">
+
+When you are away from the desk and talking to your agents from a phone (for example in the
+[Herdr](https://herdr.dev/mobile/) app), peek serves the same list, previews and notes to your phone over
+[Tailscale](https://tailscale.com), and only inside your tailnet.
+
+1. Install Tailscale on the computer and the phone and sign in to the same account.
+2. In peek, turn on **폰에서 보기 (Tailscale)** in the menu, or run `peek mobile on`.
+3. Open `https://<your-computer>.<tailnet>.ts.net/peek/` on the phone. Add it to the home screen if you like.
+
+While it is on, `peek` prints a phone link for every file (`· phone: https://…/peek/i/<id>`), and agents pass
+it on in their replies, so you can tap it right in the terminal. Notes you send from the phone reach
+`peek notes --wait` like the ones from the desktop.
+
+- Only your own Tailscale login gets in; tagged devices and other people's shared devices are refused.
+- peek adds a `/peek` path to `tailscale serve` on port 443 and leaves every other path alone. It refuses to start
+  if 443 is published to the internet with Funnel.
+- On the phone, HTML still runs its JavaScript and CDN scripts but cannot make network requests
+  (`fetch`, XHR, WebSocket), because a phone browser cannot keep it away from your LAN and tailnet. Popups don't open.
 
 ## Security model
 

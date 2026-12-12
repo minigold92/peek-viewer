@@ -1,4 +1,4 @@
-/* Runs inside the artifact's own origin (peek-artifact://<id>/). No app access. */
+/* Runs in the desktop artifact origin or the mobile opaque sandbox. No app access. */
 (() => {
   'use strict';
 
@@ -17,6 +17,7 @@
    * whether it was cut, dropping a partial first/last line when cut.
    */
   async function fetchText(max = MAX_TEXT, fromEnd = false, src = SRC) {
+    if (P.content) return P.content;
     const range = fromEnd ? `bytes=-${max}` : `bytes=0-${max - 1}`;
     const r = await fetch(src, { cache: 'no-store', headers: { Range: range } });
     if (r.status === 416) return { text: '', cut: false, size: 0 };
@@ -43,7 +44,7 @@
   function loadMermaid() {
     mermaidReady ??= new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = '/__peek__/lib/mermaid.js';
+      s.src = `${P.assets ?? '/__peek__/'}lib/mermaid.js`;
       s.onload = () => {
         window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark() ? 'dark' : 'default', maxTextSize: 200000 });
         resolve(window.mermaid);
@@ -66,6 +67,16 @@
     }
     const html = window.marked.parse(text, { gfm: true, breaks: false });
     document.body.innerHTML = `<article class="md">${front}${html}</article>`;
+    // The mobile CSP forbids a <base>; resolve local markdown links against the artifact folder.
+    if (P.directory) {
+      const base = new URL(P.directory, location.href);
+      for (const el of document.querySelectorAll('.md [src], .md a[href]')) {
+        const attr = el.hasAttribute('src') ? 'src' : 'href';
+        const value = el.getAttribute(attr);
+        if (!value || /^(?:[a-z][\w+.-]*:|[\/#])/i.test(value)) continue;
+        try { el.setAttribute(attr, new URL(value, base).href); } catch { /* unreadable URL */ }
+      }
+    }
     const seen = new Map();
     for (const h of document.querySelectorAll('.md h1, .md h2, .md h3, .md h4, .md h5, .md h6')) {
       let id = slug(h.textContent);
@@ -273,6 +284,7 @@
 
   // Links inside markdown: local files open in the viewer, others behave normally.
   document.addEventListener('click', (e) => {
+    if (P.content) return;
     const a = e.target.closest?.('a[href]');
     if (!a || e.defaultPrevented) return;
     const url = new URL(a.getAttribute('href'), document.baseURI);

@@ -65,6 +65,8 @@ jobs:
         run: npm run test:ui
       - name: End-to-end test of the real app
         run: npm run test:e2e
+      - name: Mobile server test (Electron and headless Chrome)
+        run: npm run test:mobile
 
   package:
     name: Package · ${{ matrix.os }}

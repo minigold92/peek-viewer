@@ -24,6 +24,10 @@ const INTERNAL = {
 
 const status = (code, text) => new Response(text, { status: code, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
+export function viewerAsset(name) {
+  return Object.hasOwn(INTERNAL, name) ? INTERNAL[name] : null;
+}
+
 class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -53,14 +57,20 @@ const realpath = (p) => fsp.realpath(p).catch(() => null);
 /**
  * URL path (decoded, '/'-separated) relative to the root → a real file inside the root.
  * Checks the requested path and the fully resolved one (symlinks, 8.3 names, case), so neither a
- * link nor a hidden target (.env, .git) is served. The entry file itself is always allowed.
+ * link nor a hidden target (.env, .git) is served. Desktop trusts an explicitly opened entry;
+ * remote callers can apply the same restrictions to it and permit a missing original for revisions.
  */
-export async function resolveInRoot(item, urlPath) {
+export async function resolveInRoot(item, urlPath, { allowEntry = true, allowMissing = false } = {}) {
   const segments = urlPath.split(/[\\/]+/).filter(Boolean);
-  const [realRoot, realEntry] = await Promise.all([realpath(item.root), item.path ? realpath(item.path) : null]);
-  if (!realRoot) throw new HttpError(404, 'folder is gone');
-  let real = await realpath(path.join(item.root, ...segments));
-  if (!real) throw new HttpError(404, 'not found');
+  if (!allowEntry && hiddenPart(segments)) throw new HttpError(403, 'hidden or parent path');
+  const [realRoot, realEntry] = await Promise.all([realpath(item.root), allowEntry && item.path ? realpath(item.path) : null]);
+  if (!realRoot && !allowMissing) throw new HttpError(404, 'folder is gone');
+  let real = realRoot && await realpath(path.join(item.root, ...segments));
+  if (!real) {
+    if (!allowMissing) throw new HttpError(404, 'not found');
+    if (await inPeekHome(path.join(realRoot ?? item.root, ...segments))) throw new HttpError(403, "peek's own files");
+    return null;
+  }
   let st = await fsp.stat(real);
   if (st.isDirectory()) {
     segments.push('index.html');
@@ -80,13 +90,12 @@ export async function resolveInRoot(item, urlPath) {
   return { file: real, size: st.size, rel: segments.join('/') };
 }
 
-function serveFile({ file, size }, request, headOnly = false) {
+export function fileReply({ file, size }, range, headOnly = false) {
   const headers = {
     'content-type': mimeOf(file),
     'accept-ranges': 'bytes',
     'cache-control': 'no-store',
   };
-  const range = request.headers.get('range');
   const m = range && /^bytes=(\d*)-(\d*)$/.exec(range.trim());
   if (m && (m[1] || m[2])) {
     let start;
@@ -99,16 +108,24 @@ function serveFile({ file, size }, request, headOnly = false) {
       end = size - 1;
     }
     if (start > end || start >= size) {
-      return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
+      return { status: 416, headers: { 'content-range': `bytes */${size}` }, body: null };
     }
-    const body = headOnly ? null : Readable.toWeb(fs.createReadStream(file, { start, end }));
-    return new Response(body, {
+    return {
       status: 206,
       headers: { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) },
-    });
+      body: headOnly ? null : fs.createReadStream(file, { start, end }),
+    };
   }
-  const body = headOnly || size === 0 ? null : Readable.toWeb(fs.createReadStream(file));
-  return new Response(body, { status: 200, headers: { ...headers, 'content-length': String(size) } });
+  return {
+    status: 200,
+    headers: { ...headers, 'content-length': String(size) },
+    body: headOnly || size === 0 ? null : fs.createReadStream(file),
+  };
+}
+
+function serveFile(found, request, headOnly) {
+  const { status, headers, body } = fileReply(found, request.headers.get('range'), headOnly);
+  return new Response(body ? Readable.toWeb(body) : null, { status, headers });
 }
 
 const escAttr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -139,7 +156,7 @@ export function entryUrl(item, { rev = null, diff = null } = {}) {
   return `${base}/__peek__/view?f=${encodeURIComponent(rel)}${revQ ? `&${revQ}` : ''}`;
 }
 
-function viewerPage(rel, kind, { rev = null, diff = null } = {}) {
+export function viewerPage(rel, kind, { rev = null, diff = null, mobile = null } = {}) {
   const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/') + 1) : '';
   const libs = diff
     ? ['lib/diff.js']
@@ -155,18 +172,20 @@ function viewerPage(rel, kind, { rev = null, diff = null } = {}) {
     name: rel.split('/').pop(),
     kind: diff ? 'diff' : kind,
     diff: diff ? { a: src(diff.a), b: src(diff.b), ra: diff.a, rb: diff.b } : null,
+    ...(mobile ?? {}),
   }).replace(/</g, '\\u003c');
+  const assets = mobile?.assets ?? '/__peek__/';
   return `<!doctype html>
 <html><head><meta charset="utf-8">
-<base href="/${escAttr(encodePath(dir))}">
+${mobile ? '<meta name="viewport" content="width=device-width, initial-scale=1">' : `<base href="/${escAttr(encodePath(dir))}">`}
 <meta name="color-scheme" content="light dark">
 <title>${escAttr(rel)}</title>
-<link rel="stylesheet" href="/__peek__/lib/hljs-light.css" media="(prefers-color-scheme: light)">
-<link rel="stylesheet" href="/__peek__/lib/hljs-dark.css" media="(prefers-color-scheme: dark)">
-<link rel="stylesheet" href="/__peek__/viewer.css">
+<link rel="stylesheet" href="${assets}lib/hljs-light.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="${assets}lib/hljs-dark.css" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="${assets}viewer.css">
 <script>window.__PEEK__ = ${info};</script>
-${libs.map((l) => `<script src="/__peek__/${l}"></script>`).join('\n')}
-<script src="/__peek__/viewer.js"></script>
+${libs.map((l) => `<script src="${assets}${l}"></script>`).join('\n')}
+<script src="${assets}viewer.js"></script>
 </head><body class="kind-${diff ? 'diff' : kind}"></body></html>`;
 }
 
@@ -202,7 +221,7 @@ export function makeArtifactHandler(itemFor, revFile) {
           const page = viewerPage(found.rel, kindOfFile(found.file), opts);
           return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
         }
-        const file = Object.hasOwn(INTERNAL, name) ? INTERNAL[name] : null;
+        const file = viewerAsset(name);
         if (!file) return status(404, 'not found');
         const size = (await fsp.stat(file)).size;
         return serveFile({ file, size }, request, headOnly);

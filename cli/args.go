@@ -13,6 +13,7 @@ const usage = `Usage: peek [show] PATH|URL ... [--session NAME] [--focus] [--roo
        peek notes [ID] [--session NAME] [--after N] [--wait] [--timeout SECONDS] [--json]
        peek shot [ID] -o OUTPUT.png [--json]
        peek dock [--app NAME] [--side right|left] [--ratio 0.4] [--toggle | --off]
+       peek mobile [on|off|status] [--json]
        peek open | ping | version | help
        peek pull HOST:PATH [--dir]`
 
@@ -39,7 +40,7 @@ func parse(args []string) (options, error) {
 		if literal || arg == "-" || !strings.HasPrefix(arg, "-") {
 			if len(o.args) == 0 && !literal && !explicit {
 				switch arg {
-				case "show", "list", "notes", "shot", "open", "dock", "pull", "ping", "version", "help":
+				case "show", "list", "notes", "shot", "open", "dock", "mobile", "pull", "ping", "version", "help":
 					o.cmd, explicit = arg, true
 					continue
 				}
@@ -96,6 +97,11 @@ func parse(args []string) (options, error) {
 	case "pull":
 		minArgs, maxArgs = 1, 1
 		allowed = "--dir"
+	case "mobile":
+		maxArgs = 1
+		if len(o.args) == 1 && o.args[0] != "on" && o.args[0] != "off" && o.args[0] != "status" {
+			return o, fmt.Errorf("mobile action must be on, off or status")
+		}
 	case "dock":
 		allowed = "--app --side --ratio --toggle --off"
 		if s, ok := o.flags["--side"]; ok && s != "left" && s != "right" {

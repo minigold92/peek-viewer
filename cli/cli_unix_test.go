@@ -130,6 +130,50 @@ func TestShowWaitStatuses(t *testing.T) {
 	}
 }
 
+func TestMobile(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"mobile"}, "status"},
+		{[]string{"mobile", "status", "--json"}, "status"},
+		{[]string{"mobile", "on"}, "on"},
+		{[]string{"mobile", "off"}, "off"},
+	} {
+		enabled := tc.want != "off"
+		result := `{"enabled":false,"url":null,"owner":null,"error":null}`
+		wantOut := "Mobile access is off."
+		if enabled {
+			result = `{"enabled":true,"url":"https://peek.test/peek/","owner":"owner@example.test","error":null}`
+			wantOut = "Mobile access is on · https://peek.test/peek/"
+		}
+		if tc.argv[len(tc.argv)-1] == "--json" {
+			wantOut = result
+		}
+		_, receive := fakeIPC(t, `"ok":true,"result":`+result)
+		if got := invoke(t, "", 0, tc.argv...); got != wantOut+"\n" {
+			t.Fatalf("%v: stdout = %q, want %q", tc.argv, got, wantOut)
+		}
+		if args := decodeArgs[map[string]string](t, receive(), "mobile"); args["action"] != tc.want {
+			t.Fatalf("%v: action = %q; want %q", tc.argv, args["action"], tc.want)
+		}
+	}
+	if _, err := parse([]string{"mobile", "toggle"}); err == nil {
+		t.Fatal("accepted an unsupported mobile action")
+	}
+}
+
+func TestShowPrintsMobileLink(t *testing.T) {
+	const url = "https://peek.test/peek/i/ab12cd"
+	result := strings.Replace(shown, `"shown":true`, `"shown":true,"mobile_url":"`+url+`"`, 1)
+	_, receive := fakeIPC(t, result)
+	const want = "shown report.html (html) [id ab12cd] · phone: " + url + "\n"
+	if got := invoke(t, "", 0, "show", "https://example.test/report"); got != want {
+		t.Fatalf("stdout = %q; want %q", got, want)
+	}
+	receive()
+}
+
 func decodeArgs[T any](t *testing.T, req wireRequest, cmd string) T {
 	t.Helper()
 	if req.Version != 1 || req.Cmd != cmd {

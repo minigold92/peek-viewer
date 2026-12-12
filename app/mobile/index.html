@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+  <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1d20" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="peek">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>peek</title>
+  <!-- the server rewrites "ui/…" to the absolute ui folder, so this page works at / and at /i/<id> -->
+  <link rel="stylesheet" href="ui/mobile.css">
+  <link rel="manifest" href="ui/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="ui/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="ui/icon-192.png">
+  <script type="module" src="ui/mobile.js"></script>
+</head>
+<body>
+  <div id="app" class="instant" data-screen="boot">
+
+    <!-- ===== list ===== -->
+    <section id="list-screen" class="screen" aria-label="띄운 파일 목록">
+      <header class="head">
+        <div class="head-row">
+          <h1 class="brand">
+            <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+              <defs>
+                <linearGradient id="lg-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b3a67"/><stop offset="1" stop-color="#0f1630"/></linearGradient>
+                <linearGradient id="lg-pane" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa2ff"/><stop offset="1" stop-color="#2f6bff"/></linearGradient>
+              </defs>
+              <rect width="32" height="32" rx="7.5" fill="url(#lg-bg)" stroke="none"/>
+              <g transform="translate(16 16) scale(1.3) translate(-16 -16)" stroke="none">
+                <rect x="6.1" y="7.8" width="19.75" height="16.4" rx="1.75" fill="#e9eefb" opacity="0.14"/>
+                <rect x="6.1" y="7.8" width="7.8" height="16.4" rx="1.75" fill="#e9eefb" opacity="0.24"/>
+                <rect x="14.7" y="8.6" width="10.4" height="14.9" rx="1.1" fill="url(#lg-pane)"/>
+                <circle cx="19.9" cy="16" r="2.45" fill="#fff"/>
+                <circle cx="19.9" cy="16" r="1.06" fill="#0f1630"/>
+                <rect x="7.25" y="9.6" width="5.3" height="0.8" rx="0.4" fill="#fff" opacity="0.7"/>
+                <rect x="7.25" y="11.3" width="4.1" height="0.8" rx="0.4" fill="#fff" opacity="0.45"/>
+                <rect x="7.25" y="13.0" width="4.7" height="0.8" rx="0.4" fill="#fff" opacity="0.45"/>
+              </g>
+            </svg>
+            <span>peek</span>
+          </h1>
+          <button id="refresh" class="icon-btn" type="button" aria-label="새로고침" title="새로고침">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/></svg>
+          </button>
+        </div>
+        <div class="search" role="search">
+          <svg class="search-ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.3 3.3"/></svg>
+          <input id="search" type="search" placeholder="파일·에이전트 검색" aria-label="파일·에이전트 검색" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button id="search-clear" class="search-clear" type="button" aria-label="검색어 지우기" hidden>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" class="fill"/><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4"/></svg>
+          </button>
+        </div>
+      </header>
+      <div id="conn-list" class="conn" role="status" hidden></div>
+      <main id="list" class="list" tabindex="-1"></main>
+    </section>
+
+    <!-- ===== item ===== -->
+    <section id="item-screen" class="screen" aria-label="항목" aria-hidden="true" inert>
+      <header id="bar" class="bar">
+        <button id="back" class="icon-btn" type="button" aria-label="목록으로" title="목록으로">
+          <svg class="lg" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        </button>
+        <div class="bar-main">
+          <div class="bar-title">
+            <span id="bar-badge" class="badge"></span>
+            <h2 id="bar-name" class="bar-name" tabindex="-1"></h2>
+          </div>
+          <div class="bar-from">
+            <span id="bar-av" class="av xs" aria-hidden="true"></span>
+            <span id="bar-from" class="from-text"></span>
+          </div>
+        </div>
+        <button id="rev-btn" class="rev-btn" type="button" aria-haspopup="dialog" aria-label="버전 기록" hidden>
+          <span class="pill"><span id="rev-txt"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></span>
+        </button>
+        <span id="rev-plain" class="rev-plain" hidden></span>
+      </header>
+      <div id="conn-item" class="conn" role="status" hidden></div>
+      <div id="band" class="band" hidden>
+        <span id="band-text" class="band-text"></span>
+        <button id="band-latest" class="band-btn" type="button">최신으로</button>
+      </div>
+      <div id="stage" class="stage">
+        <div id="progress" class="progress" hidden></div>
+        <div id="toast" class="toast" role="status" hidden></div>
+      </div>
+      <footer id="notes" class="notes">
+        <div id="note-list" class="note-list" tabindex="-1"></div>
+        <div id="note-wait" class="note-wait" hidden></div>
+        <div class="note-row">
+          <textarea id="note" rows="1" maxlength="20000" placeholder="이 화면에 대한 메모…" aria-label="이 화면에 대한 메모" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
+          <button id="send" class="send" type="button" disabled>보내기</button>
+        </div>
+        <div id="note-err" class="note-err" role="alert" hidden></div>
+      </footer>
+    </section>
+
+    <!-- ===== version sheet ===== -->
+    <div id="sheet" class="sheet" hidden>
+      <div id="sheet-scrim" class="sheet-scrim"></div>
+      <div id="sheet-panel" class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <h2 id="sheet-title" class="sheet-title">버전 기록</h2>
+          <span id="sheet-file" class="sheet-file"></span>
+          <button id="sheet-close" class="icon-btn" type="button" aria-label="닫기">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>
+        <div id="sheet-list" class="sheet-list" role="list"></div>
+      </div>
+    </div>
+
+    <!-- ===== cannot reach the Mac ===== -->
+    <div id="offline" class="offline" role="alert" hidden>
+      <div class="offline-box">
+        <svg class="offline-ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="8.5" rx="1.6"/><path d="M5.5 14h5M8 11v3M2.5 1.5l11 12.5"/></svg>
+        <h2 class="offline-title">Mac의 peek에 연결할 수 없습니다</h2>
+        <p class="offline-text">Mac에서 peek이 켜져 있고 “폰에서 보기”가 켜져 있는지, 이 폰이 같은 Tailscale에 연결돼 있는지 확인해 주세요.</p>
+        <p id="offline-detail" class="offline-detail"></p>
+        <button id="offline-retry" class="primary" type="button">다시 시도</button>
+      </div>
+    </div>
+  </div>
+  <noscript><p class="noscript">peek 모바일 화면은 JavaScript가 필요합니다.</p></noscript>
+</body>
+</html>

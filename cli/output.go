@@ -9,11 +9,12 @@ import (
 
 type resultItem struct {
 	item
-	ID     string   `json:"id"`
-	Kind   string   `json:"kind"`
-	Status string   `json:"status"`
-	Shown  bool     `json:"shown"`
-	Errors []string `json:"errors"`
+	ID        string   `json:"id"`
+	Kind      string   `json:"kind"`
+	Status    string   `json:"status"`
+	Shown     bool     `json:"shown"`
+	Errors    []string `json:"errors"`
+	MobileURL string   `json:"mobile_url"`
 }
 
 func (i resultItem) label() string {
@@ -74,7 +75,11 @@ func printResult(s streams, asJSON bool, command string, result json.RawMessage)
 				}
 			}
 			exit = code
-			lines = append(lines, verb+" "+first.label())
+			line := verb + " " + first.label()
+			if first.MobileURL != "" {
+				line += " · phone: " + oneLine(first.MobileURL)
+			}
+			lines = append(lines, line)
 			if len(first.Errors) > 0 {
 				lines = append(lines, oneLine(first.Errors[0]))
 			}
@@ -139,6 +144,26 @@ func printResult(s streams, asJSON bool, command string, result json.RawMessage)
 			lines = append(lines, "Docked peek over the window's edge (could not resize it; on macOS allow the app you ran peek from, e.g. Herdr or the terminal, under Accessibility).")
 		default:
 			lines = append(lines, "Docked peek beside the window.")
+		}
+	case "mobile":
+		if asJSON {
+			break
+		}
+		var r struct {
+			Enabled bool
+			URL     string
+			Error   string
+		}
+		if !read(&r) {
+			return badResult()
+		}
+		if r.Enabled {
+			lines = append(lines, "Mobile access is on · "+oneLine(r.URL))
+		} else {
+			lines = append(lines, "Mobile access is off.")
+		}
+		if r.Error != "" {
+			lines = append(lines, oneLine(r.Error))
 		}
 	case "ping":
 		if asJSON {

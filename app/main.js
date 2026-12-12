@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DIFF_KINDS, SCHEME, protectHome } from './src/artifact.js';
 import { endpointFor, ensureToken, peekHome, startIpcServer } from './src/ipc-server.js';
 import { Docker } from './src/dock.js';
+import { Mobile } from './src/mobile.js';
 import { Previews } from './src/preview.js';
 import { appLaunchPath, runSetup } from './src/setup.js';
 import { PeekError, Store, normaliseSession } from './src/store.js';
@@ -39,6 +40,8 @@ let dockActive = false;
 let docker = null;
 let setupReport = null;
 const store = new Store(home);
+const mobile = new Mobile({ store, version: VERSION, listState, testOwner: app.isPackaged ? null : process.env.PEEK_MOBILE_TEST_OWNER });
+let mobileQueue = null;
 const MANUAL = { id: 'manual', name: '직접 연 파일', agent: { kind: 'manual', label: '직접 연 파일' } };
 
 /** What the two panes show. left/right: { id, rev } (rev null = latest). */
@@ -83,7 +86,7 @@ function publicItem(i) {
   };
 }
 
-function snapshot() {
+function listState() {
   const now = Date.now();
   const items = {};
   const bySession = new Map();
@@ -109,6 +112,11 @@ function snapshot() {
     };
   });
   sessions.sort((a, b) => (b.lastActive ?? '').localeCompare(a.lastActive ?? ''));
+  return { sessions, items };
+}
+
+function snapshot() {
+  const { sessions, items } = listState();
   const focused = focusedItem();
   return {
     version: VERSION,
@@ -138,9 +146,37 @@ function pushState() {
   clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     if (win && !win.isDestroyed()) win.webContents.send('state', snapshot());
+    mobile.stateChanged();
   }, 16);
 }
 store.on('change', pushState);
+store.on('note', (note) => mobile.noteAdded(note));
+
+function setMobile(action = 'status') {
+  if (action === 'status') return mobile.status();
+  if (action !== 'on' && action !== 'off') fail('bad_request', 'mobile action must be on, off or status');
+  if (quitting) fail('unavailable', 'peek is shutting down');
+  const task = (mobileQueue ?? Promise.resolve()).catch(() => {}).then(async () => {
+    if (action === 'off') store.settings.mobile = false;
+    try {
+      if (action === 'on') {
+        await mobile.start();
+        store.settings.mobile = true;
+      } else {
+        await mobile.stop();
+      }
+      return mobile.status();
+    } finally {
+      store.flush(); // a restart should not lose a completed toggle
+      buildMenu();
+    }
+  });
+  mobileQueue = task;
+  task.finally(() => {
+    if (mobileQueue === task) mobileQueue = null;
+  }).catch(() => {});
+  return task;
+}
 
 function persistView() {
   store.view = { split: view.split, focus: view.focus, left: view.left, right: view.right };
@@ -353,6 +389,8 @@ async function show(args) {
       const out = { id: i.id, kind: i.kind, revision: i.revision, shown, status: 'accepted' };
       if (i.path) out.path = i.path;
       else out.url = i.url;
+      const phone = mobile.itemUrl(i.id);
+      if (phone) out.mobile_url = phone;
       if (shown && loaded) {
         out.status = loaded.status;
         if (loaded.superseded) out.shown = false;
@@ -392,6 +430,7 @@ const handlers = {
     } : null,
   }),
   show,
+  mobile: (args) => setMobile(args.action),
   list: (args) => {
     const items = typeof args.session === 'string' && args.session && !args.all
       ? store.items.filter((i) => i.session === args.session)
@@ -636,6 +675,15 @@ function buildMenu() {
         { type: 'separator' },
         { label: '항상 위', type: 'checkbox', accelerator: 'CommandOrControl+Shift+T', checked: store.settings.alwaysOnTop, click: (m) => setAlwaysOnTop(m.checked) },
         { label: '자동 전환 잠금', type: 'checkbox', accelerator: 'CommandOrControl+Shift+L', checked: store.settings.lockView, click: (m) => setLock(m.checked) },
+        { type: 'separator' },
+        {
+          label: '폰에서 보기(Tailscale)', type: 'checkbox', checked: mobile.status().enabled,
+          click: (m) => setMobile(m.checked ? 'on' : 'off').catch((e) => dialog.showErrorBox('peek · 폰에서 보기', e.message)),
+        },
+        {
+          label: '폰 주소 복사', enabled: mobile.status().enabled,
+          click: () => { const { url } = mobile.status(); if (url) clipboard.writeText(url); },
+        },
         { type: 'separator' },
         { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
       ],
@@ -986,15 +1034,23 @@ if (!app.requestSingleInstanceLock()) {
     nativeTheme.on('updated', pushState);
     setInterval(pushState, 30000); // "live" dots and relative times age out
     restoreView();
+    if (store.settings.mobile && !quitting) setMobile('on').catch((e) => dialog.showErrorBox('peek · 폰에서 보기', e.message));
   });
 
   app.on('activate', () => revealWindow(true));
+  let quitPrepared = false;
   app.on('before-quit', (e) => {
-    if (docker?.docked && !quitting) {
-      // give a window we narrowed its size back before going
+    if (!quitPrepared && (quitting || docker?.docked || mobileQueue || mobile.needsStop())) {
       e.preventDefault();
+      if (quitting) return;
       quitting = true;
-      docker.undock(win).finally(() => app.quit());
+      const undock = docker?.docked ? docker.undock(win) : null;
+      const unserve = (mobileQueue ?? Promise.resolve()).catch(() => {}).then(() => mobile.stop());
+      Promise.allSettled([undock, unserve]).then(([, stopped]) => {
+        if (stopped.status === 'rejected') console.error('peek: Tailscale Serve 종료 실패:', stopped.reason.message);
+        quitPrepared = true;
+        app.quit();
+      });
       return;
     }
     quitting = true;

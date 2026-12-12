@@ -31,6 +31,7 @@ some-command | peek - --name result.md   # show generated text without writing a
   `--root <project dir>`. Hidden paths (`.env`, `.git/…`) are never served.
 - After writing HTML, prefer `peek file.html --wait --json` and fix anything in `items[].errors`
   (console errors, failed loads) before telling the person it is ready.
+- If a result has `mobile_url`, include that link in your reply so the person can open it on their phone.
 
 ## See what the person sees
 

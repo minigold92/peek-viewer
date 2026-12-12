@@ -179,6 +179,13 @@ func runNative(o options, s streams) int {
 		args = a
 	case "open":
 		args = map[string]bool{"focus": true}
+	case "mobile":
+		action := "status"
+		if len(o.args) != 0 {
+			action = o.args[0]
+		}
+		args = map[string]string{"action": action}
+		timeout = 45 * time.Second
 	case "dock":
 		a := map[string]any{"toggle": o.has("--toggle"), "off": o.has("--off")}
 		if v, ok := o.flags["--app"]; ok {
