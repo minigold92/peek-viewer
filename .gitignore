@@ -1,0 +1,7 @@
+*.log
+.DS_Store
+app/resources/bin/
+app/vendor/
+dist/
+node_modules/
+vendor/

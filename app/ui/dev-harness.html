@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>peek ui · dev harness</title>
+  <!--
+    Dev only (not loaded by the app): renders ui.css + ui.js in a plain browser against a fake window.peek.
+    The markup between the BEGIN/END markers is a copy of index.html's <body>; keep it in sync.
+    Default (no hash): split view, focus on the right pane. Scenarios by hash: #single #split #band #compare #diff #palette #palette-q #revmenu #switcher #empty #splitempty #noleft #collapsed #filter #find #error
+    Narrow window (innerWidth < 1000) shows the icon rail, a taller-than-wide window stacks the two panes: size the viewport (720x1063) and use
+    #single #split #flyout #flyout-pinned #flyout-j. Add &mix to any scenario (#single&mix) for a rail with every status dot:
+    live+waiting, live+unread, unread only, waiting only, none, and a pinned group.
+  -->
+  <link rel="stylesheet" href="ui.css">
+  <script>
+    // headless Chrome reports a shorter viewport than it screenshots; ?h=760 pins the page height so both agree
+    { const q = new URLSearchParams(location.search); const h = q.get('h'); if (h) document.documentElement.style.height = h + 'px';
+      // ?still=1 freezes animations, which headless virtual time leaves half-way
+      if (q.has('still')) document.write('<style>*,*::before,*::after{animation:none!important;transition:none!important}</style>'); }
+  </script>
+  <style>
+    .fake-view { position: fixed; z-index: 10; overflow: hidden; outline: 1px dashed rgba(255, 0, 128, 0.6); outline-offset: -1px; background: #fff; }
+    .fake-view img { display: block; width: 100%; height: 100%; }
+    .tl { position: fixed; left: 14px; top: 14px; z-index: 200; display: none; gap: 8px; pointer-events: none; }
+    body.mac .tl { display: flex; }
+    .tl i { width: 12px; height: 12px; border-radius: 50%; background: #5a5b60; display: block; }
+  </style>
+</head>
+<body>
+  <div class="tl"><i></i><i></i><i></i></div>
+  <!-- BEGIN index.html body -->
+  <header id="bar">
+    <div class="nav">
+      <button id="btn-side" class="icon" title="사이드바 접기/펴기" aria-label="사이드바 접기/펴기" aria-pressed="true"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M6 3v10"/></svg></button>
+      <button id="btn-back" class="icon" title="뒤로 (⌘[ · Alt+←)" aria-label="뒤로" disabled><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+      <button id="btn-fwd" class="icon" title="앞으로 (⌘] · Alt+→)" aria-label="앞으로" disabled><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
+      <button id="btn-reload" class="icon" title="새로고침 (Ctrl/⌘+R)" aria-label="새로고침" disabled><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/></svg></button>
+    </div>
+    <div id="crumb" class="crumb"></div>
+    <div class="actions">
+      <button id="btn-split" class="icon" title="나란히 보기" aria-label="나란히 보기" aria-pressed="false"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M8 3v10"/></svg></button>
+      <button id="btn-swap" class="icon" title="좌우 바꾸기" aria-label="좌우 바꾸기" hidden><svg viewBox="0 0 16 16"><path d="M3 5.5h9M9.5 3 12 5.5 9.5 8M13 10.5H4M6.5 8 4 10.5 6.5 13"/></svg></button>
+      <button id="btn-ext" class="icon" title="기본 앱으로 열기" aria-label="기본 앱으로 열기" disabled><svg viewBox="0 0 16 16"><path d="M9 3h4v4M13 3 7.5 8.5M11 9.5V13H3V5h3.5"/></svg></button>
+      <button id="btn-reveal" class="icon" title="폴더에서 보기" aria-label="폴더에서 보기" disabled><svg viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg></button>
+      <button id="btn-copy" class="icon" title="경로 복사" aria-label="경로 복사" disabled><svg viewBox="0 0 16 16"><rect x="5" y="5" width="8" height="8" rx="1.5"/><path d="M3 10.5V3h7.5"/></svg></button>
+      <button id="btn-pin" class="icon" title="고정" aria-label="고정" aria-pressed="false" disabled><svg viewBox="0 0 16 16"><path d="M6 2.5h4l-.5 4 2 2v1h-7v-1l2-2zM8 9.5V14"/></svg></button>
+    </div>
+    <div id="toast" hidden></div>
+  </header>
+
+  <div id="shell">
+    <aside id="side">
+      <nav id="rail" aria-label="세션">
+        <button id="rail-search" class="rail-btn" title="빠른 전환 · 검색 (Ctrl/⌘+K)" aria-label="빠른 전환 · 검색"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.3 3.3"/></svg></button>
+        <div class="rail-sep"></div>
+        <div id="rail-groups" class="rail-groups"></div>
+        <div class="rail-sep"></div>
+        <div class="rail-foot">
+          <button id="rail-setup" class="rail-btn warn" title="CLI·스킬 설치" aria-label="CLI·스킬 설치" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7M5 7l3 3 3-3M3 12.5h10"/></svg></button>
+          <button id="rail-open" class="rail-btn" title="파일 열기 (Ctrl/⌘+O)" aria-label="파일 열기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+          <button id="rail-lock" class="rail-btn" title="자동 전환 (Ctrl/⌘+Shift+L)" aria-label="자동 전환" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6h8.5l-2-2M13 10H4.5l2 2"/></svg></button>
+          <button id="rail-top" class="rail-btn" title="항상 위 (Ctrl/⌘+Shift+T)" aria-label="항상 위" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10M8 13V6M5 8.5l3-3 3 3"/></svg></button>
+        </div>
+      </nav>
+      <div class="search">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.3 3.3"/></svg>
+        <input id="search" type="text" placeholder="파일·에이전트 검색" spellcheck="false" autocomplete="off" aria-label="파일·에이전트 검색">
+        <button id="k-hint" class="khint" title="빠른 전환 열기" tabindex="-1">⌘K</button>
+      </div>
+      <div id="list" tabindex="0" role="listbox" aria-label="띄운 파일"></div>
+      <div class="side-foot">
+        <div id="setup-msg" hidden></div>
+        <div class="foot-row">
+          <button id="btn-open" class="icon sm" title="파일 열기 (Ctrl/⌘+O)" aria-label="파일 열기"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+          <button id="btn-lock" class="chip" title="켜면 새 결과가 와도 지금 화면을 유지합니다 (Ctrl/⌘+Shift+L)">자동 전환</button>
+          <button id="btn-top" class="chip" title="창을 항상 위에 (Ctrl/⌘+Shift+T)">항상 위</button>
+          <button id="btn-clear" class="chip ghost" title="고정하지 않은 항목을 목록에서 지웁니다">비우기</button>
+        </div>
+      </div>
+    </aside>
+
+    <main id="main">
+      <div id="stage">
+        <div id="compare-band" hidden></div>
+        <div id="panes">
+          <section class="pane" id="pane-left" data-side="left">
+            <div class="pane-head" hidden></div>
+            <div class="pane-band" hidden></div>
+            <div class="pane-progress"></div>
+            <div class="pane-err" hidden></div>
+            <div class="pane-body" id="body-left"></div>
+          </section>
+          <section class="pane" id="pane-right" data-side="right" hidden>
+            <div class="pane-head" hidden></div>
+            <div class="pane-band" hidden></div>
+            <div class="pane-progress"></div>
+            <div class="pane-err" hidden></div>
+            <div class="pane-body" id="body-right"></div>
+          </section>
+        </div>
+      </div>
+      <footer id="notes" hidden>
+        <div id="note-list"></div>
+        <div class="note-row">
+          <div id="note-wait" hidden></div>
+          <textarea id="note" rows="1" placeholder="이 화면에 대한 메모…" title="에이전트가 peek notes 로 읽습니다" spellcheck="false"></textarea>
+          <button id="btn-send" class="primary" title="보내기 (Ctrl/⌘+Enter)" disabled>보내기</button>
+        </div>
+        <div id="note-err" hidden></div>
+      </footer>
+    </main>
+  </div>
+
+  <div id="ov" hidden>
+    <div id="ov-shots"></div>
+    <div id="ov-scrim"></div>
+    <div id="ov-box"></div>
+  </div>
+  <div id="drop" hidden><div>여기에 놓으면 peek 으로 엽니다</div></div>
+  <!-- END index.html body -->
+  <div id="views"></div>
+  <script>
+  // ---- fake window.peek: the same surface as preload.cjs, backed by an in-page state ----
+  (() => {
+    const now = Date.now();
+    const iso = (min) => new Date(now - min * 60000).toISOString();
+    const listeners = { state: [], command: [], mru: [] };
+    const calls = [];
+    const empty = new URLSearchParams(location.hash.slice(1)).has('empty') || location.hash === '#empty';
+
+    const sess = (id, kind, label, project, place, min, live, waiting, itemIds, cwd) => ({
+      id, name: [label, project, place].filter(Boolean).join(' · '), kind, label, project, place, cwd: cwd || null,
+      lastActive: iso(min), live, waiting, itemIds,
+    });
+    const revs = (n, gone = []) => Array.from({ length: n }, (_, i) => ({ rev: i + 1, at: iso((n - i) * 7 + 1), available: !gone.includes(i + 1) }));
+    const item = (id, p, kind, title, session, min, extra = {}) => ({
+      id, path: p, url: null, kind, title, session, added: iso(min + 30), updated: iso(min), revision: 1,
+      revisions: revs(1), pinned: false, unread: false, waiting: false, ...extra,
+    });
+    const home = '/Users/demo';
+    const S = {
+      version: '0.2.0', platform: 'darwin', userHome: home, setup: null,
+      settings: { alwaysOnTop: false, lockView: false },
+      sessions: [
+        sess('omp:7f3a', 'omp', 'omp', 'website', 'herdr t13c', 0.2, true, true, ['i1', 'i2', 'i3'], home + '/Projects/website'),
+        sess('claude:c21', 'claude', 'Claude Code', 'peek', 't21', 1.4, true, false, ['i4', 'i5'], home + '/Projects/side/peek'),
+        sess('codex:b9', 'codex', 'Codex', 'quant-lab', 'build-box', 1500, false, false, ['i6', 'i7', 'i8', 'i9', 'i10', 'i11', 'i12'], home + '/Projects/quant-lab'),
+        sess('custom:hermes', 'custom', 'Hermes', 'infra', null, 400, false, false, ['i14'], home + '/infra'),
+        sess('manual', 'manual', '직접 연 파일', null, null, 2880, false, false, ['i13'], null),
+      ],
+      items: {
+        i1: item('i1', home + '/Projects/website/out/chart.html', 'html', '월별 매출 차트', 'omp:7f3a', 0.2, { revision: 3, revisions: revs(3, [1]), waiting: true }),
+        i2: item('i2', home + '/Projects/website/plan.md', 'markdown', 'plan.md', 'omp:7f3a', 4, { revision: 4, revisions: revs(4) }),
+        i3: item('i3', home + '/Projects/website/slide-03.png', 'image', 'slide-03.png', 'omp:7f3a', 12),
+        i4: item('i4', home + '/Projects/side/peek/demo.mp4', 'video', 'demo.mp4', 'claude:c21', 1, { unread: true }),
+        i5: item('i5', home + '/Projects/side/peek/README.md', 'markdown', 'README.md', 'claude:c21', 62, { revision: 2, revisions: revs(2) }),
+        i6: item('i6', home + '/Projects/quant-lab/backtest.csv', 'csv', 'backtest.csv', 'codex:b9', 1500),
+        i7: item('i7', home + '/Projects/quant-lab/report.pdf', 'pdf', 'report.pdf', 'codex:b9', 1510),
+        i8: item('i8', home + '/Projects/quant-lab/a.txt', 'text', 'run-0412.log', 'codex:b9', 1520),
+        i9: item('i9', home + '/Projects/quant-lab/b.json', 'text', 'params.json', 'codex:b9', 1530),
+        i10: item('i10', home + '/Projects/quant-lab/c.md', 'markdown', '분기별 재무 성과 보고서 2026 Q3 최종본 (검토용) 경영진 보고', 'codex:b9', 1540),
+        i11: item('i11', home + '/Projects/quant-lab/d.png', 'image', 'equity-curve.png', 'codex:b9', 1550),
+        i12: item('i12', home + '/Projects/quant-lab/e.html', 'html', 'dashboard.html', 'codex:b9', 1560),
+        i13: item('i13', home + '/Desktop/스크린샷.png', 'image', '스크린샷.png', 'manual', 2880),
+        i14: item('i14', home + '/infra/deploy.log', 'text', 'deploy.log', 'custom:hermes', 400, { pinned: true }),
+        i15: { ...item('i15', null, 'url', 'localhost:5173', 'claude:c21', 90), path: null, url: 'http://localhost:5173/dashboard' },
+      },
+      mru: ['i1', 'i2', 'i4', 'i3', 'i5', 'i6', 'i7', 'i13', 'i14'],
+      view: { split: false, focus: 'left', left: { id: 'i1', rev: null }, right: null, compare: null },
+      history: { canBack: true, canForward: false },
+      status: { left: { loading: false, error: null }, right: { loading: false, error: null } },
+      notes: [
+        { note_id: 'n1', artifact_id: 'i1', path: '', revision: 2, text: '막대 색을 12월만 빨강으로 바꿔 주세요', created: iso(9), cursor: 1 },
+        { note_id: 'n2', artifact_id: 'i1', path: '', revision: 3, text: '제목 폰트가 너무 작아요.\n한 단계 키워 주세요.', created: iso(3), cursor: 2 },
+      ],
+    };
+    S.sessions[2].itemIds = ['i6', 'i7', 'i8', 'i9', 'i10', 'i11', 'i12'];
+    S.sessions[1].itemIds = ['i4', 'i5', 'i15'];
+    if (empty) { S.items = {}; S.sessions = []; S.mru = []; S.view = { split: false, focus: 'left', left: null, right: null, compare: null }; S.notes = []; S.history = { canBack: false, canForward: false }; }
+
+    // ---- fake preview views: a canvas picture per pane, placed where ui.js says the bounds are ----
+    const rects = { left: null, right: null };
+    let hidden = false;
+    function paint(w, h, it, rev) {
+      const c = document.createElement('canvas');
+      c.width = Math.max(2, w); c.height = Math.max(2, h);
+      const g = c.getContext('2d');
+      const dark = (rev ?? it?.revision ?? 1) < (it?.revision ?? 1);
+      g.fillStyle = it?.kind === 'markdown' ? '#ffffff' : '#fafafa'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#111'; g.font = '700 22px sans-serif';
+      if (!it) { g.fillStyle = '#999'; g.font = '14px sans-serif'; g.fillText('(비어 있음)', 20, 30); return c.toDataURL(); }
+      if (it.kind === 'html') {
+        g.fillText('2026 월별 매출' + (rev && rev !== it.revision ? ` (r${rev})` : ''), 36, 48);
+        const n = 12; const bw = Math.max(8, (w - 72 - (n - 1) * 12) / n); const base = h - 70; const top = 90;
+        const hs = [.4, .3, .47, .53, .5, .62, .67, .58, .7, .77, .73, rev && rev !== it.revision ? .6 : .87];
+        hs.forEach((v, i) => { g.fillStyle = i === n - 1 ? '#d93025' : '#2e9e4f'; const bh = (base - top) * v; g.fillRect(36 + i * (bw + 12), base - bh, bw, bh); });
+        g.fillStyle = '#222'; g.fillRect(36, base, w - 72, 2);
+      } else if (it.kind === 'markdown') {
+        g.fillText('# ' + it.title.slice(0, 24), 32, 48);
+        g.fillStyle = '#d0d7de'; g.fillRect(32, 62, w - 64, 1);
+        g.fillStyle = '#444'; g.font = '14px sans-serif';
+        for (let i = 0; i < 12; i++) { const lw = (w - 64) * (0.5 + ((i * 37) % 50) / 100); g.fillStyle = i === 4 ? '#fff' : '#c4c8cf'; if (i !== 4) g.fillRect(32, 90 + i * 24, Math.min(lw, w - 64), 8); }
+        g.fillStyle = '#0a66ff'; g.fillRect(32, 90 + 4 * 24, 120, 8);
+      } else {
+        g.fillStyle = '#1971c2'; g.fillRect(0, 0, w, 6); g.fillStyle = '#333'; g.font = '16px sans-serif'; g.fillText(it.title, 28, 52);
+      }
+      return c.toDataURL('image/png');
+    }
+    function place() {
+      const host = document.getElementById('views');
+      host.textContent = '';
+      for (const side of ['left', 'right']) {
+        const r = rects[side];
+        const p = S.view[side];
+        if (!r || !p || !S.items[p.id] || hidden) continue;
+        const d = document.createElement('div'); d.className = 'fake-view';
+        d.style.left = r.x + 'px'; d.style.top = r.y + 'px'; d.style.width = r.width + 'px'; d.style.height = r.height + 'px';
+        const im = document.createElement('img'); im.src = paint(r.width, r.height, S.items[p.id], p.rev); d.append(im); host.append(d);
+      }
+    }
+
+    const emit = (name, payload) => (listeners[name] || []).forEach((cb) => cb(payload));
+    const push = () => setTimeout(() => emit('state', JSON.parse(JSON.stringify(S))), 4);
+    const touch = (id) => { S.mru = [id, ...S.mru.filter((x) => x !== id)]; if (S.items[id]) S.items[id].unread = false; };
+    const wrap = (name, msg) => { const e = new Error(`Error invoking remote method '${name}': Error: ${msg}`); return e; };
+
+    const handlers = {
+      state: () => JSON.parse(JSON.stringify(S)),
+      bounds: (b) => { rects.left = b.left; rects.right = b.right; place(); },
+      overlay: (open) => {
+        hidden = open; place();
+        if (!open) return null;
+        const shot = (side) => (rects[side] && S.view[side] && S.items[S.view[side].id] ? paint(rects[side].width, rects[side].height, S.items[S.view[side].id], S.view[side].rev) : null);
+        return new Promise((r) => setTimeout(() => r({ left: shot('left'), right: shot('right') }), 40));
+      },
+      select: (id, o) => {
+        const side = S.view.split ? (o && o.pane) || S.view.focus : 'left';
+        S.view[side] = { id, rev: null }; if (S.view.compare) S.view.compare = null; touch(id); push();
+      },
+      split: (on, id) => {
+        if (on) { const other = id || S.mru.find((x) => x !== S.view.left?.id && S.items[x]); S.view.split = true; S.view.right = other ? { id: other, rev: null } : null; }
+        else { const keep = S.view[S.view.focus]; S.view.left = keep; S.view.right = null; S.view.split = false; S.view.focus = 'left'; S.view.compare = null; }
+        push();
+      },
+      'focus-pane': (side) => { S.view.focus = side; push(); },
+      'swap-panes': () => { [S.view.left, S.view.right] = [S.view.right, S.view.left]; push(); },
+      'open-rev': (id, rev) => { S.view[S.view.focus] = { id, rev }; push(); },
+      compare: (id, rev, mode) => { S.view.compare = { id, rev, mode }; S.view.split = mode === 'side'; S.view.left = { id, rev }; S.view.right = mode === 'side' ? { id, rev: null } : null; push(); },
+      'compare-off': () => { S.view.compare = null; S.view.split = false; S.view.left = { id: S.view.left.id, rev: null }; S.view.right = null; push(); },
+      pin: (id) => { S.items[id].pinned = !S.items[id].pinned; push(); },
+      remove: (id) => { delete S.items[id]; for (const s of S.sessions) s.itemIds = s.itemIds.filter((x) => x !== id); S.mru = S.mru.filter((x) => x !== id); for (const k of ['left', 'right']) if (S.view[k]?.id === id) S.view[k] = null; push(); },
+      note: (id, text) => { if (/fail/i.test(text)) throw wrap('note', '앱이 응답하지 않습니다 (harness)'); S.notes.push({ note_id: 'n' + Date.now(), artifact_id: id, path: '', revision: 3, text, created: new Date().toISOString(), cursor: S.notes.length + 1 }); push(); return {}; },
+      'toggle-top': () => { S.settings.alwaysOnTop = !S.settings.alwaysOnTop; push(); },
+      'toggle-lock': () => { S.settings.lockView = !S.settings.lockView; push(); },
+      select_missing: () => { throw wrap('select', 'no such item'); },
+    };
+
+    window.peek = {
+      platform: new URLSearchParams(location.search).get('platform') || 'darwin',
+      pathForFile: (f) => '/tmp/' + f.name,
+      on: (name, cb) => { (listeners[name] ||= []).push(cb); },
+      invoke: (channel, ...args) => {
+        calls.push([channel, ...args]);
+        return new Promise((resolve, reject) => setTimeout(() => {
+          try { resolve(handlers[channel] ? handlers[channel](...args) : null); } catch (e) { reject(e); }
+        }, 6));
+      },
+    };
+    Object.assign(window, { __calls: calls, __emit: emit, __S: S, __push: push });
+  })();
+  </script>
+  <script src="ui.js"></script>
+  <script>
+  // ---- scenario driver: only for rendering screenshots ----
+  (() => {
+    const sc = location.hash.slice(1).split('&')[0] || 'split';
+    const S = window.__S;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const type = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    (async () => {
+      await wait(60);
+      if (sc === 'split') { S.view.split = true; S.view.focus = 'right'; S.view.right = { id: 'i2', rev: null }; S.status.right.loading = true; window.__push(); }
+      if (sc === 'band') { S.view.left = { id: 'i1', rev: 2 }; window.__push(); }
+      if (sc === 'compare') { S.view = { split: true, focus: 'right', left: { id: 'i2', rev: 2 }, right: { id: 'i2', rev: null }, compare: { id: 'i2', rev: 2, mode: 'side' } }; S.mru = ['i2', 'i1']; window.__push(); }
+      if (sc === 'diff') { S.view = { split: false, focus: 'left', left: { id: 'i2', rev: 2 }, right: null, compare: { id: 'i2', rev: 2, mode: 'diff' } }; window.__push(); }
+      if (sc === 'error') { S.status.left.error = 'load failed: ERR_CONNECTION_REFUSED (-102) http://localhost:5173/dashboard'; S.view.left = { id: 'i15', rev: null }; window.__push(); }
+      if (sc === 'splitempty') { S.view = { split: true, focus: 'right', left: { id: 'i1', rev: null }, right: null, compare: null }; window.__push(); }
+      if (sc === 'noleft') { S.view = { split: false, focus: 'left', left: null, right: null, compare: null }; window.__push(); }
+      if (sc === 'collapsed') { S.items.i4.unread = true; document.getElementById('btn-side').click(); }
+      if (new URLSearchParams(location.hash.slice(1)).has('mix') || sc.startsWith('flyout')) {
+        // every status the rail can show: omp live+waiting, Claude live+unread, Codex unread only, Hermes waiting only, 직접 연 파일 none
+        S.items.i6.unread = true; S.items.i8.unread = true;
+        S.sessions[3].waiting = true; S.sessions[3].itemIds = ['i14', 'i16'];
+        S.items.i16 = { id: 'i16', path: '/Users/demo/infra/runbook.md', url: null, kind: 'markdown', title: 'runbook.md', session: 'custom:hermes', added: S.items.i14.added, updated: S.items.i14.updated, revision: 1, revisions: [{ rev: 1, at: S.items.i14.added, available: true }], pinned: false, unread: false, waiting: false };
+        window.__push();
+      }
+      if (sc === 'flyout') document.querySelector('.rail-av[data-key="claude:c21"]').click();
+      if (sc === 'flyout-pinned') document.querySelector('.rail-av[data-key="__pinned"]').click();
+      if (sc === 'flyout-j') document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }));
+      if (sc === 'filter') type(document.getElementById('search'), 'omp');
+      if (sc === 'find') window.__emit('command', { name: 'find' });
+      await wait(120);
+      if (sc === 'palette' || sc === 'palette-q') window.__emit('command', { name: 'palette' });
+      if (sc === 'palette-q') { await wait(80); type(document.getElementById('pal-q'), '월차'); }
+      if (sc === 'revmenu') document.getElementById('btn-rev').click();
+      if (sc === 'switcher') { window.__emit('mru', { phase: 'next' }); await wait(160); window.__emit('mru', { phase: 'next' }); }
+      document.title += ' · ready';
+      document.documentElement.dataset.ready = '1';
+      document.documentElement.dataset.dbg = JSON.stringify({ scroll: [document.scrollingElement.scrollTop, document.body.scrollTop], inner: [innerWidth, innerHeight], bounds: window.__calls.filter((c) => c[0] === 'bounds').map((c) => c[1].left && [c[1].left.y, c[1].left.height]) });
+    })();
+  })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,235 @@
+<div align="center">
+
+<img src="docs/images/icon.png" width="96" alt="">
+
+# peek
+
+**A side window for everything your coding agents make.**
+
+HTML, Markdown, images, video, PDF, CSV and dev servers show up the moment an agent finishes.<br>
+The window live-reloads, keeps every version, and sends your notes straight back to the agent.
+
+[![CI](https://github.com/minigold92/peek-viewer/actions/workflows/ci.yml/badge.svg)](https://github.com/minigold92/peek-viewer/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![macOS · Windows](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows-informational)
+![Works with omp, Claude Code, Codex](https://img.shields.io/badge/agents-omp%20%C2%B7%20Claude%20Code%20%C2%B7%20Codex-8a5cf6)
+
+[Install](#install) · [Quick start](#quick-start) · [For agents](#for-agents) · [Security](#security-model) · [How it works](#how-it-works) · [한국어](README.ko.md)
+
+</div>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
+  <img src="docs/images/hero-light.png" alt="peek showing an HTML revenue dashboard sent by Codex, with files from Claude Code and omp grouped by session in the sidebar">
+</picture>
+
+## Why
+
+Coding agents in a terminal finish with "I wrote `report.html`, open it to check." Then you switch apps, find the
+file, refresh after every change, and lose track of which agent made what. peek is the window that already has it open.
+
+|                           |                                                                                                                                    |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **One command, any file** | `peek report.html` shows HTML with its JavaScript, Markdown with Mermaid and code highlighting, images, video, audio, PDF, CSV, logs and `localhost` dev servers. |
+| **Grouped by who sent it** | omp, Claude Code and Codex are detected automatically, with their project and terminal. A green dot means a session just sent something; yellow means the agent is waiting for your note. |
+| **Live, with history**     | The file on screen reloads when it changes on disk. Every change is kept as r1, r2, r3… so you can step back or diff two versions. |
+| **Notes go back to the agent** | Type under the preview and press Send. An agent waiting on `peek notes --wait` receives it as JSON and keeps working.          |
+| **Safe without being crippled** | Pages run JavaScript and reach the internet, but not your machine, your network, `.env` files or anything outside their folder. |
+| **Sits beside your terminal** | `peek dock` narrows the terminal and puts peek next to it. Narrow windows switch to an icon rail and stack split panes vertically. |
+
+## Notes, round trip
+
+<img src="docs/images/notes.webp" alt="Typing a note under the dashboard; after sending it the agent updates the file and the window reloads to r2 with green bars" width="100%">
+
+The person types a note. The agent, blocked on `peek notes <id> --wait`, receives it, edits `dashboard.html`, and the
+window reloads to r2 without anyone touching it.
+
+## Install
+
+| Platform | Download | Notes |
+| --- | --- | --- |
+| macOS (Apple Silicon) | `peek-<version>-mac-arm64.dmg` | Drag **peek** to Applications. Unsigned: the first time, right-click → Open, or System Settings → Privacy & Security → **Open Anyway**. |
+| Windows x64 | `peek-setup-<version>-win-x64.exe` | Installs for the current user, no admin rights. SmartScreen: **More info → Run anyway**. |
+| Windows on ARM | `peek-setup-<version>-win-arm64.exe` | Same as above. |
+
+Downloads are on the [Releases](https://github.com/minigold92/peek-viewer/releases) page. Intel Macs and Linux can
+[build from source](#build-from-source).
+
+On first launch peek sets itself up (menu **CLI·스킬 설치** runs it again):
+
+| | macOS | Windows |
+| --- | --- | --- |
+| `peek` command | `~/.local/bin/peek` → the binary inside the app | `%LOCALAPPDATA%\peek\bin\peek.exe`, added to your user `PATH` |
+| Agent skill | `~/.agents/skills/peek/SKILL.md`, linked into `~/.claude/skills/peek` | Same places (copied instead of linked) |
+
+## Quick start
+
+```sh
+peek examples/acme-dashboard/dashboard.html   # show a file (relative paths are fine)
+peek report.md chart.png data.csv             # several at once; the last one is shown
+peek http://localhost:5173                    # a dev server or any URL
+some-command | peek - --name output.md        # show generated text without writing a file
+peek deck.html --wait --json                  # wait until it has loaded; get console errors back
+```
+
+Open and hide the window with <kbd>⌘</kbd><kbd>⌥</kbd><kbd>P</kbd> (Windows <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>P</kbd>),
+or drop files onto it. The [`examples/`](examples) folder has a dashboard, a design doc with a Mermaid diagram, a
+CSV, release notes and an image to try.
+
+## For agents
+
+The skill installed on first launch teaches agents when and how to call `peek`. Agents that read Agent Skills from
+`~/.agents/skills` or `~/.claude/skills` pick it up on their next session. For anything else, add this to your
+`AGENTS.md`:
+
+```md
+When you finish something the person should look at (HTML, Markdown, images, PDF, CSV, a dev server),
+run `peek <file> --wait --json`, fix anything listed in `items[].errors`, then tell them it is open.
+To ask for feedback, run `peek notes <id> --after <cursor> --wait --json` and treat the notes as review comments.
+```
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `peek PATH\|URL… [--wait] [--json]` | Show files or URLs. `--wait` returns after loading, with console errors and failed requests. |
+| `peek - --name FILE` | Show standard input as `FILE` (the extension picks the viewer). |
+| `peek notes [ID] [--after N] [--wait] [--timeout S]` | Read notes the person sent. Pass the returned `cursor` as `--after` so nothing is read twice. |
+| `peek shot [ID] -o out.png` | Save what the preview shows as a PNG, even if the window is hidden or covered. |
+| `peek list [--all]` | Items in this session (or all), with id, kind, revision and unread state. |
+| `peek dock [--side left] [--ratio 0.3] [--toggle\|--off]` | Put peek beside another app's window (Herdr by default) and narrow that window to make room. |
+| `peek pull HOST:PATH` | Copy a file from an SSH host and show it. |
+| `peek open` · `ping` · `version` | Show the window · check the app is up · print the version. |
+
+Options for `show`: `--focus` (bring the window forward and switch to the item), `--session NAME` (group items under
+a name), `--root DIR` (let an HTML page load assets from a parent folder), `--title TITLE`.
+
+Exit codes: `0` ok · `2` usage · `3` app not reachable (it starts itself; run again) · `4` file not found or
+unsupported · `5` timeout · `6` auth failed (reopen the app).
+
+<details>
+<summary>Who sent it: session detection</summary>
+
+| Agent | Detected from |
+| --- | --- |
+| omp | `OMPCODE`, `PI_SESSION_ID` |
+| Claude Code | `CLAUDECODE` |
+| Codex | `CODEX_THREAD_ID`, `CODEX_SESSION_ID` |
+| Herdr terminal | `HC_TERMINAL_ID` (plus the pane's place, e.g. `website / 2`) |
+| Anything else | `PEEK_AGENT=<name>`; `PEEK_SESSION` or `--session` to set the group |
+
+</details>
+
+## The window
+
+| | |
+| --- | --- |
+| <img src="docs/images/split.png" alt="Split view: an HTML dashboard on the left and a Markdown design doc with a Mermaid diagram on the right"> | <img src="docs/images/revisions.png" alt="Diff between r1 and r2 of release-notes.md, three lines added and two removed"> |
+| **Split view.** <kbd>⌘</kbd><kbd>\\</kbd> opens a second pane; the pane you click receives the next file. Tall windows split top and bottom. | **Revisions.** Each change is kept (last 10 per file). Open an older one, or compare side by side or as a line diff. |
+
+| Keys (macOS / Windows) | |
+| --- | --- |
+| <kbd>⌘K</kbd> / <kbd>Ctrl K</kbd> | Quick switch: search files and agents |
+| <kbd>⌃Tab</kbd> | Most recently viewed, like an app switcher |
+| <kbd>⌘[</kbd> <kbd>⌘]</kbd> / <kbd>Alt ←</kbd> <kbd>Alt →</kbd> | Back and forward |
+| <kbd>⌘\\</kbd> / <kbd>Ctrl \\</kbd> | Split view |
+| <kbd>↑</kbd> <kbd>↓</kbd> · <kbd>j</kbd> <kbd>k</kbd> · <kbd>Enter</kbd> | Move in the list, open |
+| <kbd>⌘⇧L</kbd> / <kbd>Ctrl Shift L</kbd> | Auto-follow on or off: a new result from the session you are watching replaces the pane |
+| <kbd>⌘⇧T</kbd> / <kbd>Ctrl Shift T</kbd> | Keep the window on top |
+
+Right-click anything (a list item, a pane header, the address bar, the preview) for open with default app, reveal in
+Finder or Explorer, copy path, relative path, file name, contents or image, versions, pin and remove.
+
+### Beside your terminal
+
+<img src="docs/images/docked.png" alt="A Codex terminal on the left and peek docked on the right in its narrow layout, showing the updated dashboard" width="100%">
+
+`peek dock --toggle` narrows the terminal window and docks peek on the right 40% of the screen; run it again to put
+everything back, including full screen. Under 1000 px wide the sidebar becomes an icon rail: one avatar per session
+with its status dots, and clicking it opens that session's files.
+
+On macOS the `peek` command moves the other window itself, so it uses the Accessibility permission of the app you run
+it from (your terminal), not peek's. Without it, peek floats over the terminal's edge instead.
+
+**[Herdr](https://herdr.dev) users:** copy [`integrations/herdr/dock-peek`](integrations/herdr/dock-peek) to
+`~/.config/herdr-app/mods/` and bind a key in `~/.config/herdr-app/keys.json`:
+
+```json
+"cmd-shift-v": "mod.open:dock-peek"
+```
+
+## Security model
+
+Agents write HTML that runs code, and the preview is a real browser. peek keeps the features and closes the holes.
+
+| Allowed | Blocked |
+| --- | --- |
+| JavaScript, CDN scripts and fonts, `fetch` to the internet | `localhost`, `127.0.0.0/8`, `::1`, private and link-local ranges, cloud metadata (`169.254.169.254`), and DNS names that resolve to them |
+| Files inside the artifact's own folder | `file:` URLs, `..` traversal (encoded too), symlinks that lead outside, hidden paths such as `.env` and `.git` |
+| A `localhost` URL you opened yourself (that origin only) | Other artifacts' files, peek's own data, camera, microphone, geolocation |
+| Downloads, after asking where to save | Pop-up windows (links open in your browser instead) |
+
+- Each artifact gets its own origin (`peek-artifact://<id>/`) in a sandboxed, in-memory session with no Node.js.
+- The CLI talks to the app over a per-user channel (a `0600` Unix socket, or a named pipe whose owner is checked on
+  Windows) with a random token.
+- The end-to-end test runs these probes from inside a real preview on every CI run:
+  [`app/test/e2e.mjs`](app/test/e2e.mjs).
+
+## How it works
+
+```mermaid
+flowchart LR
+  A["agent or person<br/><code>peek report.html</code>"] --> B["peek CLI (Go)<br/>who sent it"]
+  B -- "per-user socket / pipe<br/>+ token" --> C["peek app (Electron)"]
+  C --> D["sidebar<br/>sessions, revisions"]
+  C --> E["preview pane<br/>sandboxed browser"]
+  E -- "peek-artifact://" --> F["the file's folder"]
+  E -. "note" .-> G["<code>peek notes --wait</code><br/>back to the agent"]
+```
+
+A small Go CLI finds the app through a file in peek's home folder, starts it if needed, and exchanges one JSON line
+per request. The Electron app keeps the list, watches the files on screen, stores revisions and renders each artifact
+in a sandboxed view. More detail, in Korean: [DESIGN.md](DESIGN.md) (protocol and security contract) and
+[docs/how-it-works.md](docs/how-it-works.md).
+
+## Status
+
+peek is young and used daily on macOS.
+
+- The interface is in Korean for now. The CLI, the skill and this README are in English.
+- Builds are unsigned (see [Install](#install)).
+- Windows is covered by CI (unit tests, the end-to-end test and installer builds) but has had little hands-on use.
+  Reports are welcome.
+- Linux: the CLI builds, and inside WSL it forwards to the Windows app. There is no Linux app package yet.
+
+## Build from source
+
+Needs Node 22+ and Go 1.27+.
+
+```sh
+cd app
+npm install
+npm start                # run from source; PEEK_HOME=/tmp/x keeps it separate from your real data
+npm run dist:mac         # ../dist/peek-<version>-mac-arm64.dmg and .zip
+npm run dist:win         # ../dist/peek-setup-<version>-win-{x64,arm64}.exe
+```
+
+`PEEK_THEME=light` or `dark` pins the appearance (used for the screenshots).
+
+### Tests
+
+```sh
+cd cli && go test ./...  # CLI: argument parsing, session detection, transport
+cd app && npm test       # syntax check, UI tests in headless Chrome, end-to-end test of the real app
+```
+
+## Uninstall
+
+- **macOS:** delete the app, then `rm ~/.local/bin/peek` and
+  `rm -r ~/.agents/skills/peek ~/.claude/skills/peek "$HOME/Library/Application Support/peek"`.
+- **Windows:** remove peek in Settings → Apps, then delete `%LOCALAPPDATA%\peek`, `%APPDATA%\peek` and
+  `%USERPROFILE%\.agents\skills\peek`, and remove `peek\bin` from your user `PATH`.
+
+## License
+
+[MIT](LICENSE)

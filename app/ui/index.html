@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="color-scheme" content="light dark">
+  <title>peek</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <header id="bar">
+    <div class="nav">
+      <button id="btn-side" class="icon" title="사이드바 접기/펴기" aria-label="사이드바 접기/펴기" aria-pressed="true"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M6 3v10"/></svg></button>
+      <button id="btn-back" class="icon" title="뒤로 (⌘[ · Alt+←)" aria-label="뒤로" disabled><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+      <button id="btn-fwd" class="icon" title="앞으로 (⌘] · Alt+→)" aria-label="앞으로" disabled><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
+      <button id="btn-reload" class="icon" title="새로고침 (Ctrl/⌘+R)" aria-label="새로고침" disabled><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/></svg></button>
+    </div>
+    <div id="crumb" class="crumb"></div>
+    <div class="actions">
+      <button id="btn-split" class="icon" title="나란히 보기" aria-label="나란히 보기" aria-pressed="false"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M8 3v10"/></svg></button>
+      <button id="btn-swap" class="icon" title="좌우 바꾸기" aria-label="좌우 바꾸기" hidden><svg viewBox="0 0 16 16"><path d="M3 5.5h9M9.5 3 12 5.5 9.5 8M13 10.5H4M6.5 8 4 10.5 6.5 13"/></svg></button>
+      <button id="btn-ext" class="icon" title="기본 앱으로 열기" aria-label="기본 앱으로 열기" disabled><svg viewBox="0 0 16 16"><path d="M9 3h4v4M13 3 7.5 8.5M11 9.5V13H3V5h3.5"/></svg></button>
+      <button id="btn-reveal" class="icon" title="폴더에서 보기" aria-label="폴더에서 보기" disabled><svg viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg></button>
+      <button id="btn-copy" class="icon" title="경로 복사" aria-label="경로 복사" disabled><svg viewBox="0 0 16 16"><rect x="5" y="5" width="8" height="8" rx="1.5"/><path d="M3 10.5V3h7.5"/></svg></button>
+      <button id="btn-pin" class="icon" title="고정" aria-label="고정" aria-pressed="false" disabled><svg viewBox="0 0 16 16"><path d="M6 2.5h4l-.5 4 2 2v1h-7v-1l2-2zM8 9.5V14"/></svg></button>
+    </div>
+    <div id="toast" hidden></div>
+  </header>
+
+  <div id="shell">
+    <aside id="side">
+      <nav id="rail" aria-label="세션">
+        <button id="rail-search" class="rail-btn" title="빠른 전환 · 검색 (Ctrl/⌘+K)" aria-label="빠른 전환 · 검색"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.3 3.3"/></svg></button>
+        <div class="rail-sep"></div>
+        <div id="rail-groups" class="rail-groups"></div>
+        <div class="rail-sep"></div>
+        <div class="rail-foot">
+          <button id="rail-setup" class="rail-btn warn" title="CLI·스킬 설치" aria-label="CLI·스킬 설치" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7M5 7l3 3 3-3M3 12.5h10"/></svg></button>
+          <button id="rail-open" class="rail-btn" title="파일 열기 (Ctrl/⌘+O)" aria-label="파일 열기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+          <button id="rail-lock" class="rail-btn" title="자동 전환 (Ctrl/⌘+Shift+L)" aria-label="자동 전환" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6h8.5l-2-2M13 10H4.5l2 2"/></svg></button>
+          <button id="rail-top" class="rail-btn" title="항상 위 (Ctrl/⌘+Shift+T)" aria-label="항상 위" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10M8 13V6M5 8.5l3-3 3 3"/></svg></button>
+        </div>
+      </nav>
+      <div class="search">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.3 3.3"/></svg>
+        <input id="search" type="text" placeholder="파일·에이전트 검색" spellcheck="false" autocomplete="off" aria-label="파일·에이전트 검색">
+        <button id="k-hint" class="khint" title="빠른 전환 열기" tabindex="-1">⌘K</button>
+      </div>
+      <div id="list" tabindex="0" role="listbox" aria-label="띄운 파일"></div>
+      <div class="side-foot">
+        <div id="setup-msg" hidden></div>
+        <div class="foot-row">
+          <button id="btn-open" class="icon sm" title="파일 열기 (Ctrl/⌘+O)" aria-label="파일 열기"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+          <button id="btn-lock" class="chip" title="켜면 새 결과가 와도 지금 화면을 유지합니다 (Ctrl/⌘+Shift+L)">자동 전환</button>
+          <button id="btn-top" class="chip" title="창을 항상 위에 (Ctrl/⌘+Shift+T)">항상 위</button>
+          <button id="btn-clear" class="chip ghost" title="고정하지 않은 항목을 목록에서 지웁니다">비우기</button>
+        </div>
+      </div>
+    </aside>
+
+    <main id="main">
+      <div id="stage">
+        <div id="compare-band" hidden></div>
+        <div id="panes">
+          <section class="pane" id="pane-left" data-side="left">
+            <div class="pane-head" hidden></div>
+            <div class="pane-band" hidden></div>
+            <div class="pane-progress"></div>
+            <div class="pane-err" hidden></div>
+            <div class="pane-body" id="body-left"></div>
+          </section>
+          <section class="pane" id="pane-right" data-side="right" hidden>
+            <div class="pane-head" hidden></div>
+            <div class="pane-band" hidden></div>
+            <div class="pane-progress"></div>
+            <div class="pane-err" hidden></div>
+            <div class="pane-body" id="body-right"></div>
+          </section>
+        </div>
+      </div>
+      <footer id="notes" hidden>
+        <div id="note-list"></div>
+        <div class="note-row">
+          <div id="note-wait" hidden></div>
+          <textarea id="note" rows="1" placeholder="이 화면에 대한 메모…" title="에이전트가 peek notes 로 읽습니다" spellcheck="false"></textarea>
+          <button id="btn-send" class="primary" title="보내기 (Ctrl/⌘+Enter)" disabled>보내기</button>
+        </div>
+        <div id="note-err" hidden></div>
+      </footer>
+    </main>
+  </div>
+
+  <div id="ov" hidden>
+    <div id="ov-shots"></div>
+    <div id="ov-scrim"></div>
+    <div id="ov-box"></div>
+  </div>
+  <div id="drop" hidden><div>여기에 놓으면 peek 으로 엽니다</div></div>
+  <script src="ui.js"></script>
+</body>
+</html>

@@ -1,0 +1,119 @@
+{
+  "name": "peek",
+  "productName": "peek",
+  "version": "0.3.0",
+  "description": "A side window for the files your coding agents make",
+  "type": "module",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/vendor.mjs && electron .",
+    "check": "node --check main.js && for f in src/*.js ui/*.js viewer/*.js scripts/*.mjs test/*.mjs; do node --check $f || exit 1; done",
+    "vendor": "node scripts/vendor.mjs",
+    "cli": "bash ../cli/build.sh",
+    "dist:mac": "npm run cli && npm run vendor && electron-builder --mac --publish never",
+    "dist:win": "npm run cli && npm run vendor && electron-builder --win --x64 --publish never && electron-builder --win --arm64 --publish never",
+    "test:ui": "node test/ui.test.mjs",
+    "test:e2e": "npm run cli && npm run vendor && node test/e2e.mjs",
+    "test": "npm run check && npm run test:ui && npm run test:e2e"
+  },
+  "devDependencies": {
+    "@highlightjs/cdn-assets": "^11.12.0",
+    "diff": "^9.0.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "marked": "^18.4.1",
+    "mermaid": "^12.4.1",
+    "papaparse": "^5.7.1"
+  },
+  "build": {
+    "appId": "io.github.minigold92.peek",
+    "productName": "peek",
+    "directories": {
+      "output": "../dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "package.json",
+      "src/**",
+      "ui/**",
+      "!ui/dev-harness.html",
+      "viewer/**",
+      "vendor/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../skill/peek/SKILL.md",
+        "to": "skill/SKILL.md"
+      }
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "icon": "build/icon.png",
+      "extraResources": [
+        {
+          "from": "resources/bin/darwin-${arch}",
+          "to": "bin"
+        }
+      ],
+      "hardenedRuntime": false
+    },
+    "dmg": {
+      "artifactName": "peek-${version}-mac-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis"
+        }
+      ],
+      "icon": "build/icon.png",
+      "signAndEditExecutable": false,
+      "extraResources": [
+        {
+          "from": "resources/bin/win32-${arch}",
+          "to": "bin"
+        },
+        {
+          "from": "resources/bin/linux-${arch}/peek",
+          "to": "bin/wsl/peek"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "artifactName": "peek-setup-${version}-win-${arch}.${ext}"
+    },
+    "toolsets": {
+      "nsis": "1.2.1"
+    }
+  },
+  "author": {
+    "name": "minigold92",
+    "email": "minigold92@gmail.com"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/minigold92/peek-viewer",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/minigold92/peek-viewer.git"
+  }
+}
