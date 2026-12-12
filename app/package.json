@@ -12,7 +12,7 @@
     "vendor": "node scripts/vendor.mjs",
     "cli": "bash ../cli/build.sh",
     "dist:mac": "npm run cli && npm run vendor && electron-builder --mac --publish never",
-    "dist:win": "npm run cli && npm run vendor && electron-builder --win --x64 --publish never && electron-builder --win --arm64 --publish never",
+    "dist:win": "npm run cli && npm run vendor && electron-builder --win --x64 --publish never $( [ \"$(uname)\" = Darwin ] && echo -c.toolsets.nsis=1.2.1 ) && electron-builder --win --arm64 --publish never $( [ \"$(uname)\" = Darwin ] && echo -c.toolsets.nsis=1.2.1 )",
     "test:ui": "node test/ui.test.mjs",
     "test:e2e": "npm run cli && npm run vendor && node test/e2e.mjs",
     "test": "npm run check && npm run test:ui && npm run test:e2e"
@@ -101,9 +101,6 @@
       "perMachine": false,
       "runAfterFinish": true,
       "artifactName": "peek-setup-${version}-win-${arch}.${ext}"
-    },
-    "toolsets": {
-      "nsis": "1.2.1"
     }
   },
   "author": {
