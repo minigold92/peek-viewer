@@ -65,11 +65,11 @@
 ## 빠르게 써 보기
 
 ```sh
-peek examples/acme-dashboard/dashboard.html   # 파일 띄우기 (상대 경로도 됨)
-peek report.md chart.png data.csv             # 여러 개를 한 번에, 마지막 것이 화면에 뜸
-peek http://localhost:5173                    # 개발 서버나 아무 URL
-some-command | peek - --name output.md        # 파일로 저장하지 않고 출력을 바로 띄우기
-peek deck.html --wait --json                  # 다 뜰 때까지 기다렸다가 콘솔 오류 받기
+peek examples/acme-dashboard/dashboard.html  # 파일 띄우기
+peek report.md chart.png data.csv            # 여러 개, 마지막 것이 뜸
+peek http://localhost:5173                   # 개발 서버나 아무 URL
+some-command | peek - --name out.md          # 출력을 바로 띄우기
+peek deck.html --wait --json                 # 다 뜨면 콘솔 오류 받기
 ```
 
 창은 <kbd>⌘</kbd><kbd>⌥</kbd><kbd>P</kbd>(Windows <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>P</kbd>)로 열고 닫습니다. 파일을
@@ -83,8 +83,10 @@ peek deck.html --wait --json                  # 다 뜰 때까지 기다렸다�
 아래 내용을 넣으면 됩니다.
 
 ```md
-사람이 봐야 할 결과물(HTML, Markdown, 이미지, PDF, CSV, 개발 서버)을 다 만들면 `peek <파일> --wait --json`을 실행하고,
-`items[].errors`에 나온 문제를 고친 뒤 띄웠다고 알린다. 의견이 필요하면 `peek notes <id> --after <cursor> --wait --json`으로
+사람이 봐야 할 결과물(HTML, Markdown, 이미지, PDF, CSV, 개발 서버)을
+다 만들면 `peek <파일> --wait --json`을 실행하고, `items[].errors`에
+나온 문제를 고친 뒤 띄웠다고 알린다.
+의견이 필요하면 `peek notes <id> --after <cursor> --wait --json`으로
 메모를 기다리고, 받은 메모는 리뷰 의견으로 다룬다.
 ```
 
@@ -207,9 +209,9 @@ Node 22 이상, Go 1.27 이상이 필요합니다.
 ```sh
 cd app
 npm install
-npm start                # 소스로 실행. PEEK_HOME=/tmp/x를 주면 실제 데이터와 분리됨
-npm run dist:mac         # ../dist/peek-<버전>-mac-arm64.dmg, .zip
-npm run dist:win         # ../dist/peek-setup-<버전>-win-{x64,arm64}.exe
+npm start          # 소스로 실행 (PEEK_HOME=/tmp/x면 실제 데이터와 분리)
+npm run dist:mac   # ../dist/peek-<버전>-mac-arm64.dmg, .zip
+npm run dist:win   # ../dist/peek-setup-<버전>-win-{x64,arm64}.exe
 ```
 
 `PEEK_THEME=light` 또는 `dark`로 화면 모양을 고정할 수 있습니다(스크린샷 찍을 때 씀).

@@ -65,11 +65,11 @@ On first launch peek sets itself up (menu **CLI·스킬 설치** runs it again):
 ## Quick start
 
 ```sh
-peek examples/acme-dashboard/dashboard.html   # show a file (relative paths are fine)
-peek report.md chart.png data.csv             # several at once; the last one is shown
-peek http://localhost:5173                    # a dev server or any URL
-some-command | peek - --name output.md        # show generated text without writing a file
-peek deck.html --wait --json                  # wait until it has loaded; get console errors back
+peek examples/acme-dashboard/dashboard.html  # show a file
+peek report.md chart.png data.csv            # several; the last is shown
+peek http://localhost:5173                   # a dev server or any URL
+some-command | peek - --name out.md          # show generated text
+peek deck.html --wait --json                 # wait for it, get console errors
 ```
 
 Open and hide the window with <kbd>⌘</kbd><kbd>⌥</kbd><kbd>P</kbd> (Windows <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>P</kbd>),
@@ -83,9 +83,11 @@ The skill installed on first launch teaches agents when and how to call `peek`. 
 `AGENTS.md`:
 
 ```md
-When you finish something the person should look at (HTML, Markdown, images, PDF, CSV, a dev server),
-run `peek <file> --wait --json`, fix anything listed in `items[].errors`, then tell them it is open.
-To ask for feedback, run `peek notes <id> --after <cursor> --wait --json` and treat the notes as review comments.
+When you finish something the person should look at (HTML, Markdown,
+images, PDF, CSV, a dev server), run `peek <file> --wait --json`, fix
+anything listed in `items[].errors`, then tell them it is open.
+To ask for feedback, run `peek notes <id> --after <cursor> --wait --json`
+and treat the notes as review comments.
 ```
 
 ### Commands
@@ -209,9 +211,9 @@ Needs Node 22+ and Go 1.27+.
 ```sh
 cd app
 npm install
-npm start                # run from source; PEEK_HOME=/tmp/x keeps it separate from your real data
-npm run dist:mac         # ../dist/peek-<version>-mac-arm64.dmg and .zip
-npm run dist:win         # ../dist/peek-setup-<version>-win-{x64,arm64}.exe
+npm start          # run from source (PEEK_HOME=/tmp/x keeps your data apart)
+npm run dist:mac   # ../dist/peek-<version>-mac-arm64.dmg and .zip
+npm run dist:win   # ../dist/peek-setup-<version>-win-{x64,arm64}.exe
 ```
 
 `PEEK_THEME=light` or `dark` pins the appearance (used for the screenshots).
