@@ -86,7 +86,12 @@ async function chromeSession(proc) {
   const port = await eventually(() => {
     assert.equal(proc.exitCode, null, 'Chrome exited before opening CDP');
     const file = path.join(profile, 'DevToolsActivePort');
-    return existsSync(file) && readFileSync(file, 'utf8').split('\n')[0];
+    try {
+      return existsSync(file) && readFileSync(file, 'utf8').split('\n')[0];
+    } catch (e) {
+      if (e.code === 'EBUSY' || e.code === 'EPERM') return false; // Windows: Chrome is still writing it
+      throw e;
+    }
   }, 'Chrome did not expose its CDP port');
   const target = await eventually(async () => {
     const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
