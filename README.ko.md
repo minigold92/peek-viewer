@@ -53,15 +53,33 @@
 | Windows x64 | `peek-setup-<버전>-win-x64.exe` | 관리자 권한 없이 내 계정에만 설치됩니다. SmartScreen이 뜨면 **추가 정보 → 실행**을 누르세요. |
 | Windows ARM | `peek-setup-<버전>-win-arm64.exe` | 위와 같습니다. |
 
-설치 파일은 [Releases](https://github.com/minigold92/peek-viewer/releases)에 있습니다. Intel Mac과 Linux는
-[소스에서 빌드](#소스에서-빌드)하세요.
+설치 파일은 [Releases](https://github.com/minigold92/peek-viewer/releases)에 있습니다. `.dmg` 옆의 `.zip`도 같은 Mac
+앱입니다. Intel Mac과 Linux용 설치 파일은 아직 없습니다([현재 상태](#현재-상태) 참고).
 
 처음 실행하면 peek이 알아서 설정합니다. 메뉴의 **CLI·스킬 설치**로 다시 할 수 있습니다.
 
 | | macOS | Windows |
 | --- | --- | --- |
 | `peek` 명령 | `~/.local/bin/peek` → 앱 안 실행 파일 | `%LOCALAPPDATA%\peek\bin\peek.exe`, 사용자 `PATH`에 추가 |
-| 에이전트 스킬 | `~/.agents/skills/peek/SKILL.md`, `~/.claude/skills/peek`에 링크 | 같은 위치(링크 대신 복사) |
+| 에이전트 스킬 | `~/.agents/skills/peek/SKILL.md`, `~/.claude/skills`가 있으면 `~/.claude/skills/peek`에 링크 | 같은 위치(링크 대신 복사) |
+
+- macOS에서 `peek`을 못 찾으면 `PATH`에 `~/.local/bin`을 추가하세요. Windows는 처음 실행한 뒤 터미널을 새로 열어야
+  바뀐 `PATH`가 적용됩니다.
+- 이미 실행 중인 에이전트는 다음 세션부터 스킬을 읽습니다.
+
+### 업데이트
+
+peek은 하루 한 번 GitHub Releases를 확인하고, 새 버전이 나오면 알림을 띄웁니다. 메뉴의 **업데이트 확인**으로 바로
+확인하거나 끌 수 있습니다. 직접 내려받거나 설치하지는 않습니다. 업데이트하려면 peek을 종료하고, 새 버전을 덮어
+설치한 뒤 다시 여세요. 이때 `peek` 명령과 스킬도 새로 맞춰집니다.
+
+- 목록, 이전 버전, 메모, 폰 설정은 그대로 남습니다. 폰 주소도 바뀌지 않습니다.
+- `SKILL.md`를 직접 고쳤다면 덮어쓰지 않고 그대로 둔 뒤 알려 줍니다.
+- macOS는 서명이 없어서 Gatekeeper가 다시 묻습니다(**그래도 열기**). [옆에 붙이기](#터미널-옆에-붙이기)를 쓴다면
+  손쉬운 사용 권한에서 peek을 껐다가 다시 켜세요.
+- `integrations/herdr`의 Herdr mod를 설치했다면, 릴리스에서 그 파일이 바뀌었을 때 다시 복사하세요.
+- peek을 켜 둔 채로 업데이트해서 앱과 `peek` 명령의 버전이 다르면, 명령이 경고 한 줄을 출력합니다. peek을 종료했다가
+  다시 여세요.
 
 ## 빠르게 써 보기
 
@@ -171,16 +189,23 @@ macOS에서는 `peek` 명령이 다른 앱 창을 직접 옮깁니다. 그래서
 
 1. 컴퓨터와 폰에 Tailscale을 설치하고 같은 계정으로 로그인합니다.
 2. peek 메뉴에서 **폰에서 보기 (Tailscale)** 를 켜거나 `peek mobile on`을 실행합니다.
-3. 폰에서 `https://<컴퓨터 이름>.<tailnet>.ts.net/peek/`을 엽니다. 홈 화면에 추가해 두면 앱처럼 쓸 수 있습니다.
+3. 폰에서 `https://<컴퓨터 이름>.<tailnet>.ts.net:8443/`을 엽니다(`peek mobile status`로 주소를 볼 수 있습니다).
+   홈 화면에 추가해 두면 앱처럼 쓸 수 있습니다.
 
-켜 두면 `peek`이 파일마다 폰용 링크(`· phone: https://…/peek/i/<id>`)를 찍어 주고, 에이전트가 그 링크를 답에 함께
+켜 두면 `peek`이 파일마다 폰용 링크(`· phone: https://…:8443/i/<id>`)를 찍어 주고, 에이전트가 그 링크를 답에 함께
 적어 줍니다. 터미널에서 바로 눌러 열면 됩니다. 폰에서 보낸 메모도 데스크톱 메모처럼 `peek notes --wait`로 전달됩니다.
 
 - 내 Tailscale 계정만 들어올 수 있습니다. 태그 기기나 다른 사람이 공유한 기기는 거절합니다.
-- peek은 `tailscale serve`의 443 포트에 `/peek` 경로 하나만 더하고 다른 경로는 건드리지 않습니다. 443을 Funnel로
-  인터넷에 공개하고 있으면 켜지지 않습니다.
+- peek은 `tailscale serve`로 전용 HTTPS 포트 8443을 엽니다. 그래서 이 컴퓨터의 다른 웹 서비스와 브라우저 출처를
+  같이 쓰지 않습니다. 다른 포트는 건드리지 않고, 8443을 다른 서비스가 쓰고 있거나 Funnel로 인터넷에 공개돼 있으면
+  켜지지 않습니다.
+- tailnet 접근 규칙(ACL)으로 포트를 제한하고 있다면 폰에서 이 컴퓨터로 TCP 8443을 허용하세요.
 - 폰에서는 HTML의 JS와 CDN 스크립트는 동작하지만 네트워크 요청(`fetch`, XHR, WebSocket)은 막습니다. 폰 브라우저는
-  사내망·tailnet 접근을 따로 막을 수 없기 때문입니다. 새 창 띄우기도 되지 않습니다.
+  사내망·tailnet 접근을 따로 막을 수 없기 때문입니다. 이미지·미디어는 인터넷에서 불러올 수 있으므로, 페이지가 열렸다는
+  사실은 밖으로 알려질 수 있습니다. 새 창 띄우기는 되지 않습니다.
+- 폰 설정은 재시작해도 유지됩니다. peek이 꺼져 있어도 `tailscale serve`가 연결 설정을 들고 있고, peek은 켤 때 그
+  설정이 자기 것인지 확인합니다. 여러 사람이 쓰는 컴퓨터라면 다른 로컬 사용자가 `tailscale serve` 설정을 읽을 수
+  있습니다.
 
 ## 보안 모델
 
@@ -191,11 +216,15 @@ macOS에서는 `peek` 명령이 다른 앱 창을 직접 옮깁니다. 그래서
 | JS, CDN 스크립트·폰트, 인터넷으로 `fetch` | `localhost`, `127.0.0.0/8`, `::1`, 사설·링크 로컬 대역, 클라우드 메타데이터(`169.254.169.254`), 그쪽을 가리키는 DNS 이름 |
 | 그 결과물 폴더 안의 파일 | `file:` 주소, `..`로 올라가기(인코딩한 것도), 폴더 밖으로 이어진 심볼릭 링크, `.env`·`.git` 같은 숨김 경로 |
 | 직접 연 `localhost` 주소(그 주소만) | 다른 결과물의 파일, peek 자체 데이터, 카메라·마이크·위치 |
-| 저장 위치를 물은 뒤의 다운로드 | 새 창 띄우기(링크는 기본 브라우저로 열림) |
+| 저장 위치를 물은 뒤의 다운로드 | 새 창 띄우기(링크는 클릭했을 때 기본 브라우저로 열고, 클릭 없이 열려고 하면 먼저 물음) |
 
 - 결과물마다 자기만의 출처(`peek-artifact://<id>/`)를 갖고, Node.js가 없는 샌드박스의 메모리 전용 세션에서 돌아갑니다.
+- 이전 버전도 같은 검사를 거친 뒤에만 보관합니다. 나중에 파일이 밖을 가리키는 심볼릭 링크로 바뀌어도 그 내용은
+  보관되지 않습니다.
 - CLI와 앱은 사용자 전용 통로로 토큰을 주고받습니다. macOS는 권한 `0600` 소켓을 쓰고, Windows는 이름 있는 파이프를
   쓰되 서버 프로세스 소유자를 확인합니다.
+- 콘솔 오류와 메모는 페이지나 사람이 쓴 내용입니다. 스킬은 에이전트에게 이를 지시가 아닌 데이터로 다루라고 알려 줍니다.
+- 취약점을 찾으셨다면 [SECURITY.md](SECURITY.md)를 봐 주세요.
 - 위 항목은 CI를 돌릴 때마다 실제 미리보기 안에서 시험합니다: [`app/test/e2e.mjs`](app/test/e2e.mjs).
 
 ## 동작 원리
@@ -222,7 +251,8 @@ peek은 아직 초기 단계이고, macOS에서 매일 쓰고 있습니다.
 - 설치 파일에 서명이 없습니다([설치](#설치) 참고).
 - Windows는 CI에서 단위 테스트, 실제 앱 E2E 테스트, 설치 파일 빌드를 돌리지만 직접 써 본 경험은 적습니다. 문제가 있으면
   알려 주세요.
-- Linux는 CLI만 빌드됩니다. WSL 안에서는 Windows 앱으로 넘겨줍니다. Linux 앱 패키지는 아직 없습니다.
+- Intel Mac용 설치 파일은 없습니다. `npm start`로 소스에서 실행할 수 있습니다.
+- Linux 앱은 없습니다. WSL 안에서는 CLI가 Windows 앱으로 넘겨줍니다.
 
 ## 소스에서 빌드
 
@@ -231,6 +261,7 @@ Node 22 이상, Go 1.27 이상이 필요합니다.
 ```sh
 cd app
 npm install
+npm run cli        # 모든 플랫폼용 peek CLI를 resources/bin에 빌드
 npm start          # 소스로 실행 (PEEK_HOME=/tmp/x면 실제 데이터와 분리)
 npm run dist:mac   # ../dist/peek-<버전>-mac-arm64.dmg, .zip
 npm run dist:win   # ../dist/peek-setup-<버전>-win-{x64,arm64}.exe
@@ -241,8 +272,8 @@ npm run dist:win   # ../dist/peek-setup-<버전>-win-{x64,arm64}.exe
 ### 테스트
 
 ```sh
-cd cli && go test ./...  # CLI: 인자 해석, 세션 판별, 통신
-cd app && npm test       # 문법 검사, 헤드리스 Chrome UI 테스트, 실제 앱 E2E 테스트
+(cd cli && go test ./...)  # CLI: 인자 해석, 세션 판별, 통신
+(cd app && npm test)       # 문법 검사, UI 테스트, 실제 앱 E2E 테스트, 폰 서버 테스트
 ```
 
 ## 지우기

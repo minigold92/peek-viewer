@@ -38,59 +38,120 @@ class HttpError extends Error {
 // peek's own folder (token, state, kept revisions). Only its stdin/ and remote/ inputs are artifacts.
 let protectedHome = null;
 export function protectHome(home) {
-  protectedHome = home;
+  protectedHome = fs.realpathSync(home);
 }
 const within = (root, p) => {
   const rel = path.relative(root, p);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 };
-async function inPeekHome(real) {
-  if (!protectedHome) return false;
-  const home = await realpath(protectedHome);
+function inPeekHome(real) {
+  const home = protectedHome;
   if (!home || !within(home, real)) return false;
   return !within(path.join(home, 'stdin'), real) && !within(path.join(home, 'remote'), real);
 }
 
 const hiddenPart = (parts) => parts.some((s) => s === '..' || s.startsWith('.') || (process.platform === 'win32' && s.includes(':')));
-const realpath = (p) => fsp.realpath(p).catch(() => null);
+const realpath = (p) => fsp.realpath(p).catch((e) => {
+  if (e.code === 'ENOENT') return null;
+  throw new HttpError(403, 'unreadable path');
+});
 
-/**
- * URL path (decoded, '/'-separated) relative to the root → a real file inside the root.
- * Checks the requested path and the fully resolved one (symlinks, 8.3 names, case), so neither a
- * link nor a hidden target (.env, .git) is served. Desktop trusts an explicitly opened entry;
- * remote callers can apply the same restrictions to it and permit a missing original for revisions.
- */
-export async function resolveInRoot(item, urlPath, { allowEntry = true, allowMissing = false } = {}) {
-  const segments = urlPath.split(/[\\/]+/).filter(Boolean);
-  if (!allowEntry && hiddenPart(segments)) throw new HttpError(403, 'hidden or parent path');
-  const [realRoot, realEntry] = await Promise.all([realpath(item.root), allowEntry && item.path ? realpath(item.path) : null]);
-  if (!realRoot && !allowMissing) throw new HttpError(404, 'folder is gone');
-  let real = realRoot && await realpath(path.join(item.root, ...segments));
-  if (!real) {
-    if (!allowMissing) throw new HttpError(404, 'not found');
-    if (await inPeekHome(path.join(realRoot ?? item.root, ...segments))) throw new HttpError(403, "peek's own files");
-    return null;
-  }
-  let st = await fsp.stat(real);
-  if (st.isDirectory()) {
-    segments.push('index.html');
-    real = await realpath(path.join(real, 'index.html'));
-    st = real && (await fsp.stat(real).catch(() => null));
-    if (!st) throw new HttpError(404, 'not found');
-  }
-  if (!st.isFile()) throw new HttpError(404, 'not found');
-  if (real !== realEntry) {
-    if (await inPeekHome(real)) throw new HttpError(403, "peek's own files");
-    if (hiddenPart(segments)) throw new HttpError(403, 'hidden or parent path');
-    const rel = path.relative(realRoot, real);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new HttpError(403, 'outside the artifact folder');
-    if (hiddenPart(rel.split(path.sep))) throw new HttpError(403, 'hidden path');
-  }
-  // rel is the URL path as asked for (relative to the root), not the symlink-resolved one
-  return { file: real, size: st.size, rel: segments.join('/') };
+// The entry the person or agent opened by name is trusted even when it is hidden or a link out of its folder,
+// but only the target it had then (item.realEntry): a later swap to another target goes through the rules.
+const pinnedEntry = (item, file) => Boolean(item.realEntry) && file === item.realEntry;
+
+function checkPath(item, segments, root, file) {
+  if (inPeekHome(file)) throw new HttpError(403, "peek's own files");
+  if (pinnedEntry(item, file) && segments.join('/') === relOf(item)) return;
+  if (hiddenPart(segments)) throw new HttpError(403, 'hidden or parent path');
+  if (item.realRoot && item.realRoot !== root) throw new HttpError(403, 'artifact folder changed');
+  if (!within(root, file)) throw new HttpError(403, 'outside the artifact folder');
+  if (hiddenPart(path.relative(root, file).split(path.sep))) throw new HttpError(403, 'hidden path');
 }
 
-export function fileReply({ file, size }, range, headOnly = false) {
+/** Called when a file is opened by name: remember what it points to now. */
+export function pinEntry(item) {
+  try {
+    item.realEntry = fs.realpathSync(item.path);
+  } catch {
+    delete item.realEntry;
+  }
+}
+
+// The store records changes synchronously. Pin the root, not the entry: editors replace files on save.
+export function entryFile(item) {
+  const root = fs.realpathSync(item.root);
+  const file = fs.realpathSync(item.path);
+  checkPath(item, relOf(item).split(/[\\/]/), root, file);
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile()) throw new HttpError(404, 'not a file');
+  item.realRoot = root;
+  return { file, stat, size: stat.size };
+}
+
+/** Apply the same policy to entry points, their assets and the source of historical revisions. */
+export async function resolveInRoot(item, urlPath, { allowMissing = false } = {}) {
+  const segments = urlPath.split(/[\\/]+/).filter(Boolean);
+  const requested = path.join(item.root, ...segments);
+  if (hiddenPart(segments) && !(item.path && requested === item.path && item.realEntry)) throw new HttpError(403, 'hidden or parent path');
+  const [root, file] = await Promise.all([realpath(item.root), realpath(requested)]);
+  if (!root || !file) {
+    if (!allowMissing) throw new HttpError(404, 'not found');
+    // A dangling link isn't a deleted entry.
+    if (await fsp.lstat(requested).catch((e) => { if (e.code !== 'ENOENT') throw e; })) throw new HttpError(403, 'invalid link');
+    const base = root ?? item.realRoot ?? item.root;
+    checkPath(item, segments, base, path.join(base, ...segments));
+    return null;
+  }
+  checkPath(item, segments, root, file);
+  let real = file;
+  let stat = await fsp.lstat(real);
+  if (stat.isDirectory() && requested !== item.path) {
+    segments.push('index.html');
+    real = await realpath(path.join(real, 'index.html'));
+    if (!real) throw new HttpError(404, 'not found');
+    checkPath(item, segments, root, real);
+    stat = await fsp.lstat(real);
+  }
+  if (!stat.isFile()) throw new HttpError(404, 'not found');
+  // UI assets can live in the app's virtual ASAR filesystem. Only user artifacts need an OS handle.
+  return { file: real, size: stat.size, stat: item.path ? stat : null, rel: segments.join('/') };
+}
+
+const READ_FLAGS = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+function checkOpened(expected, actual, real) {
+  if (!actual.isFile() || actual.dev !== expected.stat.dev || actual.ino !== expected.stat.ino || real !== expected.file) {
+    throw new HttpError(403, 'file changed while opening');
+  }
+}
+
+export function openCheckedSync(found) {
+  const fd = fs.openSync(found.file, READ_FLAGS);
+  try {
+    checkOpened(found, fs.fstatSync(fd), fs.realpathSync(found.file));
+    return fd;
+  } catch (e) {
+    fs.closeSync(fd);
+    throw e;
+  }
+}
+
+export async function openChecked(found) {
+  const fd = await fsp.open(found.file, READ_FLAGS);
+  try {
+    checkOpened(found, await fd.stat(), await fsp.realpath(found.file));
+    return fd;
+  } catch (e) {
+    await fd.close();
+    throw e;
+  }
+}
+
+export async function fileReply(found, range, headOnly = false) {
+  const { file, size } = found;
+  const stream = async (start, end) => found.stat
+    ? (await openChecked(found)).createReadStream({ start, end })
+    : fs.createReadStream(file, { start, end });
   const headers = {
     'content-type': mimeOf(file),
     'accept-ranges': 'bytes',
@@ -113,18 +174,18 @@ export function fileReply({ file, size }, range, headOnly = false) {
     return {
       status: 206,
       headers: { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) },
-      body: headOnly ? null : fs.createReadStream(file, { start, end }),
+      body: headOnly ? null : await stream(start, end),
     };
   }
   return {
     status: 200,
     headers: { ...headers, 'content-length': String(size) },
-    body: headOnly || size === 0 ? null : fs.createReadStream(file),
+    body: headOnly || size === 0 ? null : await stream(0, size - 1),
   };
 }
 
-function serveFile(found, request, headOnly) {
-  const { status, headers, body } = fileReply(found, request.headers.get('range'), headOnly);
+async function serveFile(found, request, headOnly) {
+  const { status, headers, body } = await fileReply(found, request.headers.get('range'), headOnly);
   return new Response(body ? Readable.toWeb(body) : null, { status, headers });
 }
 
@@ -214,26 +275,31 @@ export function makeArtifactHandler(itemFor, revFile) {
       if (p.startsWith('/__peek__/')) {
         const name = p.slice('/__peek__/'.length);
         if (name === 'view' || name === 'diff') {
-          const found = await resolveInRoot(item, url.searchParams.get('f') ?? relOf(item));
+          const entry = relOf(item);
+          const rel = url.searchParams.get('f') ?? entry;
+          const rev = revOf(url);
+          const old = name === 'view' && rev && rev !== item.revision && rel === entry;
+          const found = await resolveInRoot(item, rel, { allowMissing: old });
           const opts = name === 'diff'
             ? { diff: { a: Number(url.searchParams.get('a')) || 1, b: Number(url.searchParams.get('b')) || null } }
-            : { rev: revOf(url) };
-          const page = viewerPage(found.rel, kindOfFile(found.file), opts);
+            : { rev };
+          const page = viewerPage(found?.rel ?? rel, rel === entry ? item.kind : kindOfFile(found.file), opts);
           return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
         }
         const file = viewerAsset(name);
         if (!file) return status(404, 'not found');
         const size = (await fsp.stat(file)).size;
-        return serveFile({ file, size }, request, headOnly);
+        return await serveFile({ file, size }, request, headOnly);
       }
       // An older revision of the entry file comes from its kept copy, even if the file is gone now.
       const rev = revOf(url);
       if (rev && rev !== item.revision && item.path && p.replace(/^\/+/, '') === relOf(item)) {
+        await resolveInRoot(item, p, { allowMissing: true });
         const old = revFile(item, rev);
         if (!old) return status(404, `revision ${rev} is no longer kept`);
-        return serveFile({ file: old, size: (await fsp.stat(old)).size }, request, headOnly);
+        return await serveFile(old, request, headOnly);
       }
-      return serveFile(await resolveInRoot(item, p), request, headOnly);
+      return await serveFile(await resolveInRoot(item, p), request, headOnly);
     } catch (e) {
       if (e instanceof HttpError) return status(e.status, e.message);
       console.error('peek: serving failed', request.url, e);

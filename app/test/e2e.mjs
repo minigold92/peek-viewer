@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { installSkill } from '../src/setup.js';
 
 const appDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const electron = createRequire(import.meta.url)('electron');
@@ -29,6 +30,9 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'peek-e2e-')))
 const home = path.join(tmp, 'home');
 const site = path.join(tmp, 'site');
 fs.mkdirSync(home);
+const stateFile = path.join(home, 'state.json');
+const initialState = JSON.stringify({ schema: 2, future: { field: 9 }, settings: { notifiedVersion: '999.0.0' } });
+fs.writeFileSync(stateFile, initialState);
 fs.mkdirSync(path.join(site, 'assets'), { recursive: true });
 fs.mkdirSync(path.join(site, 'sub'));
 fs.writeFileSync(path.join(tmp, 'outside.txt'), 'outside secret');
@@ -44,8 +48,22 @@ for (const [from, to] of [['link.txt', path.join(tmp, 'outside.txt')], ['innocen
   }
 }
 
-// a real local service the preview must not reach
-const server = http.createServer((_req, res) => res.end('local service')).listen(0, '127.0.0.1');
+// A private service, a second origin it must not reach by redirect, and the local Releases fixture.
+let redirectHits = 0;
+const target = http.createServer((_req, res) => { redirectHits++; res.end('private'); }).listen(0, '127.0.0.1');
+await new Promise((r) => target.once('listening', r));
+const updateRequests = [];
+const server = http.createServer((req, res) => {
+  if (req.url === '/redirect') {
+    res.writeHead(302, { Location: `http://127.0.0.1:${target.address().port}/` });
+    return res.end();
+  }
+  if (req.url === '/latest') {
+    updateRequests.push({ agent: req.headers['user-agent'], auth: Boolean(req.headers.authorization) });
+    return res.end(JSON.stringify({ tag_name: 'v999.0.0', draft: false, prerelease: false }));
+  }
+  res.end('local service');
+}).listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));
 const port = server.address().port;
 
@@ -87,7 +105,7 @@ fs.writeFileSync(path.join(tmp, 'app.log'), Array.from({ length: 200 }, (_, i) =
 fs.writeFileSync(path.join(tmp, 'dot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDK+mmyAAAAABJRU5ErkJggg==', 'base64'));
 
 // ---------- app ----------
-const env = { ...process.env, PEEK_HOME: home, PEEK_WRITE_APP_PATH: '1' };
+const env = { ...process.env, PEEK_HOME: home, PEEK_WRITE_APP_PATH: '1', PEEK_UPDATE_URL: `http://127.0.0.1:${port}/latest` };
 for (const k of ['OMPCODE', 'PI_SESSION_ID', 'CLAUDECODE', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'HC_TERMINAL_ID', 'PEEK_AGENT', 'PEEK_SESSION']) delete env[k];
 const cdpPort = 9400 + Math.floor(Math.random() * 400);
 const appProc = spawn(electron, ['.', `--remote-debugging-port=${cdpPort}`], { cwd: appDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -143,6 +161,30 @@ try {
   }
   check('app starts and answers ping', Boolean(up?.version), appLog.slice(-800));
   if (!up) throw new Error('app did not start');
+  check('keeps an exact backup before reading a newer state', fs.readFileSync(`${stateFile}.bak-newer`, 'utf8') === initialState);
+
+  const skillHome = path.join(tmp, 'skill-home');
+  const src = path.join(tmp, 'bundled.md');
+  const dest = path.join(skillHome, '.agents', 'skills', 'peek', 'SKILL.md');
+  fs.mkdirSync(skillHome);
+  fs.writeFileSync(src, 'original');
+  const settings = {};
+  installSkill(src, settings, skillHome);
+  fs.writeFileSync(src, 'upgrade');
+  installSkill(src, settings, skillHome);
+  check('an unmodified skill receives the upgrade', fs.readFileSync(dest, 'utf8') === 'upgrade');
+  fs.writeFileSync(dest, 'custom');
+  fs.writeFileSync(src, 'next upgrade');
+  const custom = installSkill(src, settings, skillHome);
+  check('a customized skill is kept', custom.ok && custom.kept && fs.readFileSync(dest, 'utf8') === 'custom');
+  if (links.length) {
+    fs.unlinkSync(dest);
+    const other = path.join(tmp, 'elsewhere.md');
+    fs.writeFileSync(other, 'upgrade');
+    fs.symlinkSync(other, dest);
+    const linked = installSkill(src, settings, skillHome);
+    check('a symlink is kept even when its target matches the previous skill', linked.kept && fs.lstatSync(dest).isSymbolicLink() && fs.readFileSync(other, 'utf8') === 'upgrade');
+  }
 
   const kinds = [['report.md', 'markdown'], ['data.csv', 'csv'], ['app.log', 'text'], ['dot.png', 'image']];
   for (const [file, kind] of kinds) {
@@ -193,8 +235,51 @@ try {
     await sleep(200);
     rev = await ui2.eval("peek.invoke('state').then((s) => Object.values(s.items).find((i) => i.title === 'data.csv')?.revision)");
   }
-  ui2.close();
   check('a changed file on screen gets a new revision', rev === 2, { rev });
+
+  if (links.length) {
+    // Keep r1 on screen so a watcher refresh cannot race the probes. Reselecting also forces
+    // a synchronous addRevision, even if the OS hasn't delivered the filesystem event yet.
+    const file = path.join(site, 'swap.html');
+    fs.writeFileSync(file, '<p>first</p>');
+    const first = await peek(['show', file, '--focus', '--wait', '--json']);
+    const item = first.out.items[0].id;
+    fs.writeFileSync(file, '<p>second version</p>');
+    await peek(['show', file, '--focus', '--wait', '--json']);
+    await ui2.eval(`peek.invoke('open-rev', '${item}', 1)`);
+    const old = await cdp((u) => u.startsWith(`peek-artifact://${item}/swap.html?rev=1`));
+    check('a valid historical revision renders', await old.eval("document.body.innerText.trim() === 'first'"));
+    fs.unlinkSync(file);
+    fs.symlinkSync(path.join(tmp, 'outside.txt'), file);
+    const responses = await old.eval("Promise.all(['swap.html','swap.html?rev=1'].map(async path => (await fetch(path)).status))");
+    old.close();
+    check('an outside symlink blocks live and historical responses', responses?.[0] === 403 && responses?.[1] === 403, responses);
+    await ui2.eval(`peek.invoke('select', '${item}')`);
+    const revision = await ui2.eval(`peek.invoke('state').then(s => s.items['${item}'].revision)`);
+    const copies = path.join(home, 'revisions', item);
+    const texts = fs.readdirSync(copies).map((name) => fs.readFileSync(path.join(copies, name), 'utf8'));
+    check('an entry swapped for an outside symlink is never archived', revision === 2 && texts.length === 2 && !texts.includes('outside secret'), { revision });
+
+    // Opening a link by name is an explicit choice: it shows its target, as in 0.4.
+    const doc = path.join(tmp, 'shared-notes.md');
+    fs.writeFileSync(doc, '# shared notes\n');
+    const named = path.join(site, 'notes-link.md');
+    fs.symlinkSync(doc, named);
+    const shown = await peek(['show', named, '--focus', '--wait', '--json']);
+    const entry = shown.out?.items?.[0];
+    const linkedPage = await cdp((u) => u.startsWith(`peek-artifact://${entry?.id}/`));
+    check('a link opened by name shows its target outside the folder',
+      entry?.status === 'rendered' && !entry.errors?.length && await linkedPage.eval("document.body.innerText.includes('shared notes')"), entry);
+    linkedPage.close();
+  }
+  ui2.close();
+
+  const local = `http://127.0.0.1:${port}/`;
+  await peek(['show', local, '--focus', '--wait', '--json']);
+  const localPage = await cdp((u) => u === local);
+  check('an explicitly opened local origin cannot redirect to another private service',
+    await localPage.eval("fetch('/redirect').then(() => false, () => true)") && redirectHits === 0);
+  localPage.close();
 
   // dock: without a window to dock beside, peek takes the screen edge; on Windows, a real window is narrowed
   const edge = await peek(['dock', '--app', 'NoSuchAppPeekE2E', '--json']);
@@ -212,11 +297,21 @@ try {
 
   const missing = await peek(['show', path.join(tmp, 'nope.md'), '--json']);
   check('missing file exits 4', missing.code === 4, missing);
+
+  let saved;
+  for (let i = 0; i < 60; i++) {
+    saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    if (saved.settings.updateTag) break;
+    await sleep(200);
+  }
+  check('writes schema 1 and remembers the newer stable release', saved.schema === 1 && saved.settings.updateTag === 'v999.0.0' && saved.settings.lastUpdateCheck > 0);
+  check('one unauthenticated startup release check with the app version', updateRequests.length === 1 && !updateRequests[0].auth && updateRequests[0].agent === `peek/${up.version}`, updateRequests);
 } catch (e) {
   check('run', false, String(e?.stack ?? e));
 } finally {
   appProc.kill();
   server.close();
+  target.close();
   await sleep(500);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 }

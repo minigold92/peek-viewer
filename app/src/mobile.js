@@ -8,23 +8,22 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { fileReply, relOf, resolveInRoot, viewerAsset, viewerPage } from './artifact.js';
+import { fileReply, openChecked, relOf, resolveInRoot, viewerAsset, viewerPage } from './artifact.js';
 import { PeekError } from './store.js';
 
 const run = promisify(execFile);
 const LOOPBACK = '127.0.0.1';
-// Mounted as a path on the HTTPS port tailnet ACLs most often allow, next to whatever else is served there.
-const SERVE_PORT = '443';
-const MOUNT = '/peek';
-const SERVE = [`--https=${SERVE_PORT}`, '--set-path', MOUNT];
+const DEFAULT_PORT = 8443;
+// Specifying '/' matters: without --set-path, `serve ... off` removes every handler on that port.
+const serveFlags = (port, mount) => [`--https=${port}`, '--set-path', mount];
 const UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'mobile');
-// Artifacts run in an opaque-origin sandbox with no network APIs. No popups: a popup would leave the
-// sandbox's CSP and could reach the phone's LAN or the tailnet. Code and fonts only from this server
-// or well-known CDNs; images and media may come from any https host (a blind GET, nothing is read).
-const CDNS = 'https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh https://cdn.skypack.dev https://cdn.tailwindcss.com https://fonts.googleapis.com https://fonts.gstatic.com https://d3js.org https://cdn.plot.ly';
-const artifactCsp = (self) => `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${self} ${CDNS} blob:; style-src 'unsafe-inline' ${self} ${CDNS}; img-src ${self} https: data: blob:; font-src ${self} ${CDNS} data:; media-src ${self} https: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
+// Artifacts run in an opaque-origin sandbox. Blob workers inherit this CSP; local worker files carry it too.
+const CDNS = 'https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com';
+const SCRIPTS = `${CDNS} https://esm.sh https://cdn.skypack.dev https://cdn.tailwindcss.com https://d3js.org https://cdn.plot.ly`;
+// Residual risk: images and media can still send HTTPS requests to the internet, LAN or tailnet.
+export const artifactCsp = (self) => `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${self} ${SCRIPTS} blob:; worker-src ${self} blob:; style-src 'unsafe-inline' ${self} ${CDNS} https://fonts.googleapis.com; img-src ${self} https: data: blob:; font-src ${self} ${CDNS} https://fonts.gstatic.com data:; media-src ${self} https: blob:; connect-src 'none'; frame-src 'none'; frame-ancestors ${self}; form-action 'none'; base-uri 'none'`;
 // The phone UI itself: same-origin only, never framed, its own browsing context group.
-const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+export const UI_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const MAX_CLIENTS = 8; // SSE streams; the oldest is dropped beyond this
 const MAX_RENDERS = 2; // concurrent /v text renders (each reads up to 20 MiB)
 // Same preview limits as viewer.js; only the bounded slice is read into memory.
@@ -33,7 +32,9 @@ const CSV_BYTES = 20 * 1024 * 1024;
 const BODY_BYTES = 128 * 1024; // enough for 20,000 JSON-escaped UTF-16 code units
 const TEXT_KINDS = new Set(['markdown', 'csv', 'text']);
 const ITEM_PAGE = /^\/i\/[^/]+$/;
-const ARTIFACT = /^\/a\/([^/]+)\/(.*)$/s;
+// Keep the whole relative path, including folders called "r1", under either prefix.
+export const ARTIFACT = /^\/(?:a|r\/([1-9]\d*))\/([^/]+)\/(.*)$/s;
+export const artifactBase = (id, rev) => `/${rev ? `r/${rev}` : 'a'}/${id}/`;
 const VIEW = /^\/v\/([^/]+)$/;
 
 class HttpError extends Error {
@@ -122,28 +123,54 @@ async function identity(bin, secret) {
   return { host, owner };
 }
 
-// The /peek handler on <host>:443 is ours only when it proxies to this installation's secret path.
-// Other handlers on 443 are left alone. Refuse when 443 is shared through Funnel (that would put
-// /peek on the internet), forwarded as raw TCP, or held by a foreground share.
-function serveSlot(conf, host, secret) {
-  const key = `${host.toLowerCase()}:${SERVE_PORT}`;
-  const onPort = (entries) => Object.entries(entries ?? {}).filter(([k]) => k.toLowerCase().endsWith(`:${SERVE_PORT}`));
-  if (onPort(conf?.AllowFunnel).some(([, enabled]) => enabled)) return { foreign: true, reason: 'funnel' };
-  const tcp = conf?.TCP?.[SERVE_PORT];
-  if (tcp && tcp.HTTPS !== true) return { foreign: true };
-  if (Object.values(conf?.Foreground ?? {}).some((c) => c?.TCP?.[SERVE_PORT] || onPort(c?.Web).length)) return { foreign: true };
-  const web = onPort(conf?.Web).find(([k]) => k.toLowerCase() === key)?.[1];
-  const handler = web?.Handlers?.[MOUNT];
-  if (!handler) return { target: null };
-  const target = handler.Proxy;
-  if (Object.keys(handler).length === 1 && new RegExp(`^http://127\\.0\\.0\\.1:[1-9]\\d{0,4}/${secret}/?$`).test(target ?? '')) {
-    return { target: target.replace(/\/$/, '') };
-  }
-  return { foreign: true };
+const serveConfig = (bin, secret) => tailscaleJSON(bin, ['serve', 'status', '--json'], secret);
+
+// Only a loopback proxy to this installation's exact secret path proves ownership.
+function ownTarget(conf, host, port, mount, secret) {
+  const key = `${host.toLowerCase()}:${port}`;
+  const web = Object.entries(conf?.Web ?? {}).find(([k]) => k.toLowerCase() === key)?.[1];
+  const handler = web?.Handlers?.[mount];
+  if (typeof handler?.Proxy !== 'string' || Object.keys(handler).length !== 1) return null;
+  const match = new RegExp(`^http://127\\.0\\.0\\.1:([1-9]\\d{0,4})/${secret}/?$`).exec(handler.Proxy);
+  return match && Number(match[1]) <= 65535 ? handler.Proxy.replace(/\/$/, '') : null;
 }
 
-async function currentSlot(bin, host, secret) {
-  return serveSlot(await tailscaleJSON(bin, ['serve', 'status', '--json'], secret), host, secret);
+function checkPort(conf, host, port, secret) {
+  // Another path on the same origin could read the UI's token and state, even if '/' is free.
+  const onPort = (key) => key.endsWith(`:${port}`);
+  const hint = 'peek을 종료한 뒤 state.json의 settings.mobilePort를 비어 있는 HTTPS 포트 번호로 바꾸세요.';
+  const foreground = Object.values(conf?.Foreground ?? {});
+  const funnel = (c) => Object.entries(c?.AllowFunnel ?? {}).some(([key, enabled]) => onPort(key) && enabled);
+  if (funnel(conf) || foreground.some(funnel)) {
+    throw unavailable(`Tailscale Funnel이 ${port} 포트를 인터넷에 공개하고 있어 켜지 않습니다. ${hint}`);
+  }
+  const tcp = conf?.TCP?.[port];
+  const target = ownTarget(conf, host, port, '/', secret);
+  const web = Object.keys(conf?.Web ?? {}).filter(onPort);
+  const occupied = web.length > 0 && (!target || web.length !== 1 || Object.keys(conf.Web[web[0]].Handlers).length !== 1);
+  if (occupied || (tcp && (!target || tcp.HTTPS !== true || tcp.TCPForward || tcp.HTTP)) ||
+      foreground.some((c) => c?.TCP?.[port] || Object.keys(c?.Web ?? {}).some(onPort))) {
+    throw unavailable(`Tailscale Serve의 ${port} 포트를 다른 서비스가 사용하고 있습니다. ${hint}`);
+  }
+  return target;
+}
+
+async function removeMount(bin, host, port, mount, secret, expected) {
+  const conf = await serveConfig(bin, secret);
+  const target = ownTarget(conf, host, port, mount, secret);
+  if (!target || (expected && target !== expected)) return conf;
+  // A timeout may mean the command was applied. Inspect the actual configuration before deciding.
+  let error;
+  try {
+    await tailscale(bin, ['serve', ...serveFlags(port, mount), 'off'], secret);
+  } catch (e) {
+    error = e;
+  }
+  const after = await serveConfig(bin, secret);
+  if (ownTarget(after, host, port, mount, secret) === target) {
+    throw error ?? unavailable(`Tailscale Serve의 ${port} 포트에서 ${mount} 경로를 해제하지 못했습니다.`);
+  }
+  return after;
 }
 
 async function fileInfo(file) {
@@ -153,7 +180,7 @@ async function fileInfo(file) {
 }
 
 async function writeFile(req, res, found, type) {
-  const { status, headers, body } = fileReply(found, req.headers.range, req.method === 'HEAD');
+  const { status, headers, body } = await fileReply(found, req.headers.range, req.method === 'HEAD');
   if (type) headers['content-type'] = type;
   res.writeHead(status, headers);
   if (body) await pipeline(body, res);
@@ -167,7 +194,7 @@ async function sliceText(found, rel, kind) {
   const length = Math.min(size, limit);
   const cut = size > limit;
   if (length === 0) return { text: '', cut, size };
-  const fd = await fs.open(found.file, 'r');
+  const fd = await openChecked(found);
   try {
     const buffer = Buffer.allocUnsafe(length);
     const { bytesRead } = await fd.read({ buffer, length, position: tail ? size - length : 0 });
@@ -204,6 +231,7 @@ export class Mobile {
     this.listState = listState;
     this.testOwner = testOwner;
     this.findTailscale = findTailscale;
+    this.ready = Promise.resolve(); // main assigns the queued restore here before accepting IPC requests
     this.token = randomBytes(32).toString('hex');
     this.expectedToken = Buffer.from(this.token);
     this.server = null;
@@ -233,12 +261,17 @@ export class Mobile {
     if (this.url) return;
     this.error = null;
     try {
+      const servePort = this.store.settings.mobilePort ?? DEFAULT_PORT;
+      if (!Number.isInteger(servePort) || servePort < 1 || servePort > 65535) {
+        throw unavailable('state.json의 settings.mobilePort는 1~65535 사이의 정수여야 합니다.');
+      }
       const secret = await mobileSecret(this.store.home);
       const bin = this.testOwner ? null : await this.findTailscale();
       const { owner, host } = bin ? await identity(bin, secret) : { owner: this.testOwner, host: LOOPBACK };
       const prefix = `/${secret}`;
-      const browserPrefix = bin ? MOUNT : prefix;
-      const context = { owner, host, prefix, browserPrefix, csp: null };
+      const browserPrefix = bin ? '' : prefix;
+      const authority = servePort === 443 ? host : `${host}:${servePort}`;
+      const context = { owner, host, prefix, browserPrefix, hostHeader: bin ? authority.toLowerCase() : null, csp: null };
       const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 }, (req, res) => {
         this.request(req, res, context).catch((e) => {
           if (res.destroyed) return;
@@ -252,30 +285,37 @@ export class Mobile {
       server.listen(0, LOOPBACK);
       await once(server, 'listening');
       const port = server.address().port;
-      context.csp = artifactCsp(bin ? `https://${host}` : `http://${LOOPBACK}:${port}`);
-      context.hostHeader = bin ? host.toLowerCase() : null;
+      const origin = bin ? `https://${authority}` : `http://${LOOPBACK}:${port}`;
+      context.csp = artifactCsp(origin);
       if (bin) {
-        const slot = await currentSlot(bin, host, secret);
-        if (slot.reason === 'funnel') throw unavailable('Tailscale Funnel로 443을 인터넷에 공개하고 있어 켜지 않습니다. Funnel을 끈 뒤 다시 켜세요.');
-        if (slot.foreign) throw unavailable(`Tailscale Serve의 https://${host}${MOUNT} 경로를 다른 대상이 쓰고 있습니다.`);
+        const conf = await removeMount(bin, host, 443, '/peek', secret); // migrate the 0.4.0 shared origin
+        checkPort(conf, host, servePort, secret);
         const target = `http://${LOOPBACK}:${port}${prefix}`;
-        this.tunnel = { bin, host, secret, target };
+        this.tunnel = { bin, host, port: servePort, secret, target };
+        let error;
         try {
-          await tailscale(bin, ['serve', '--bg', ...SERVE, target], secret);
+          await tailscale(bin, ['serve', '--bg', ...serveFlags(servePort, '/'), target], secret);
         } catch (e) {
-          const actual = await currentSlot(bin, host, secret).catch(() => null);
-          if (actual?.target !== target) {
-            if (actual) this.tunnel = null;
-            throw e;
-          }
+          error = e;
+        }
+        const actual = await serveConfig(bin, secret);
+        if (checkPort(actual, host, servePort, secret) !== target) {
+          this.tunnel = null;
+          throw error ?? unavailable(`Tailscale Serve의 ${servePort} 포트 연결을 확인할 수 없습니다.`);
         }
       }
       this.owner = owner;
-      this.url = bin ? `https://${host}${MOUNT}/` : `http://${LOOPBACK}:${port}${prefix}/`;
+      this.url = `${origin}${browserPrefix}/`;
     } catch (e) {
-      this.closeServer();
-      this.error = e instanceof PeekError ? e.message : `모바일 서버를 열지 못했습니다${e.code ? ` (${e.code})` : ''}.`;
-      throw unavailable(this.error);
+      let message = e instanceof PeekError ? e.message : `모바일 서버를 열지 못했습니다${e.code ? ` (${e.code})` : ''}.`;
+      // If the post-mount check failed (e.g. another handler appeared), undo only our exact target.
+      try {
+        await this.stop();
+      } catch (cleanup) {
+        message += ` ${cleanup.message}`;
+      }
+      this.error = message;
+      throw unavailable(message);
     }
   }
 
@@ -296,17 +336,9 @@ export class Mobile {
     this.closeServer();
     this.error = null;
     if (!this.tunnel) return;
-    const { bin, host, secret, target } = this.tunnel;
+    const { bin, host, port, secret, target } = this.tunnel;
     try {
-      const slot = await currentSlot(bin, host, secret);
-      if (slot.target === target) {
-        try {
-          await tailscale(bin, ['serve', ...SERVE, 'off'], secret);
-        } catch (e) {
-          const actual = await currentSlot(bin, host, secret).catch(() => null);
-          if (!actual || actual.target === target) throw e;
-        }
-      }
+      await removeMount(bin, host, port, '/', secret, target);
       this.tunnel = null;
     } catch (e) {
       this.error = e.message;
@@ -371,10 +403,16 @@ export class Mobile {
     return { sessions, items, order, notes };
   }
 
-  async api(req, res, route, { owner, host }) {
+  async api(req, res, route, { owner, host }, queryAt) {
     if (req.method === 'GET') {
       if (route === '/api/session') return json(res, { token: this.token, owner, host, version: this.version });
-      if (route === '/api/state') return json(res, this.state());
+      if (route === '/api/state') {
+        if (queryAt >= 0) {
+          const id = new URLSearchParams(req.url.slice(queryAt)).get('view');
+          if (id && this.store.get(id)?.path) this.viewed.add(id);
+        }
+        return json(res, this.state());
+      }
       if (route === '/api/events') return this.events(res);
     } else if (req.method === 'POST' && (route === '/api/note' || route === '/api/read')) {
       const supplied = req.headers['x-peek-token'];
@@ -405,12 +443,14 @@ export class Mobile {
     // Check the requested spelling before path.join or URL normalization can remove a segment.
     if (!rel || rel.includes('\0')) throw new HttpError(400, 'bad path');
     if (rev && rel === relOf(item)) {
-      await resolveInRoot(item, rel, { allowEntry: false, allowMissing: true });
+      const live = await resolveInRoot(item, rel, { allowMissing: true });
       const copy = this.store.revisionFile(item, rev);
-      if (!copy) throw new HttpError(404, 'revision is no longer kept');
-      return fileInfo(copy);
+      if (copy) return copy;
+      // Large files have no snapshot, but the current version can still be viewed.
+      if (rev === item.revision && live && !item.revisions.at(-1)?.file) return live;
+      throw new HttpError(404, 'revision is no longer kept');
     }
-    return resolveInRoot(item, rel, { allowEntry: false });
+    return resolveInRoot(item, rel);
   }
 
   async view(req, res, item, rev, prefix) {
@@ -419,8 +459,7 @@ export class Mobile {
     const rel = relOf(item);
     const found = await this.artifact(item, rel, rev);
     if (!headOnly) this.viewed.add(item.id);
-    const base = `${prefix}/a/${item.id}/${rev ? `r${rev}/` : ''}`;
-    const src = `${base}${encodePath(rel)}`;
+    const src = `${prefix}${artifactBase(item.id, rev)}${encodePath(rel)}`;
     if (item.kind === 'html' || item.kind === 'pdf') {
       // Preserve the entry file's directory so ordinary relative HTML assets keep working.
       res.writeHead(302, { location: src });
@@ -452,20 +491,16 @@ export class Mobile {
     res.setHeader('cache-control', 'no-store');
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
-    if (req.url === context.prefix && (req.method === 'GET' || req.method === 'HEAD')) {
-      res.writeHead(302, { location: `${context.browserPrefix}/` }); // https://host/peek → /peek/
-      return res.end();
-    }
     if (!req.url.startsWith(`${context.prefix}/`)) throw new HttpError(404, 'not found');
     if (req.headers['tailscale-user-login'] !== context.owner) throw new HttpError(403, 'forbidden');
-    if (req.headers['tailscale-funnel-request']) throw new HttpError(403, 'forbidden'); // never from the internet
+    if ('tailscale-funnel-request' in req.headers) throw new HttpError(403, 'forbidden'); // never from the internet
     // tailscale serve keeps the browser's Host; anything else reached the port some other way
     if (context.hostHeader && String(req.headers.host).toLowerCase() !== context.hostHeader) throw new HttpError(403, 'forbidden');
     const queryAt = req.url.indexOf('?');
     const route = req.url.slice(context.prefix.length, queryAt < 0 ? undefined : queryAt);
-    if (route.startsWith('/api/')) return this.api(req, res, route, context);
+    if (route.startsWith('/api/')) return this.api(req, res, route, context, queryAt);
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(404, 'not found');
-    if (route.startsWith('/a/') || route.startsWith('/v/')) res.setHeader('content-security-policy', context.csp);
+    if (route.startsWith('/a/') || route.startsWith('/r/') || route.startsWith('/v/')) res.setHeader('content-security-policy', context.csp);
     if (route === '/' || ITEM_PAGE.test(route) || route.startsWith('/ui/')) {
       res.setHeader('content-security-policy', UI_CSP);
       res.setHeader('cross-origin-opener-policy', 'same-origin');
@@ -473,7 +508,7 @@ export class Mobile {
       if (!route.startsWith('/ui/')) return html(res, await uiIndex(context.browserPrefix), req.method === 'HEAD');
       const name = decodePath(route.slice(4));
       if (!name) throw new HttpError(404, 'not found');
-      const found = await resolveInRoot({ root: UI_ROOT }, name, { allowEntry: false });
+      const found = await resolveInRoot({ root: UI_ROOT }, name);
       if (path.basename(found.file).toLowerCase() === 'dev-server.mjs') throw new HttpError(404, 'not found');
       return writeFile(req, res, found, name.endsWith('.webmanifest') ? 'application/manifest+json' : undefined);
     }
@@ -484,12 +519,11 @@ export class Mobile {
     }
     const a = ARTIFACT.exec(route);
     if (a) {
-      const item = this.store.get(a[1]);
+      const [, rev, id, raw] = a;
+      const item = this.store.get(id);
       if (!item?.path) throw new HttpError(404, 'not found');
-      let rel = decodePath(a[2]);
-      const old = /^r([1-9]\d*)\/(.*)$/s.exec(rel);
-      if (old) rel = old[2];
-      const found = await this.artifact(item, rel, old ? revisionNumber(old[1]) : null);
+      const rel = decodePath(raw);
+      const found = await this.artifact(item, rel, rev ? revisionNumber(rev) : null);
       if (item.kind === 'pdf' && rel === relOf(item) && req.method === 'GET') this.viewed.add(item.id);
       return writeFile(req, res, found);
     }

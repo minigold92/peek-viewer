@@ -2,8 +2,10 @@ import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { entryFile, openCheckedSync, pinEntry } from './artifact.js';
 import { extOf, kindOfFile } from './kinds.js';
 
+const SCHEMA = 1;
 const MAX_ITEMS = 300;
 const KEEP_REVISIONS = 10;
 const MAX_SNAPSHOT = 25 * 1024 * 1024;
@@ -18,13 +20,28 @@ export class PeekError extends Error {
 
 const str = (v, max = 300) => (typeof v === 'string' && v ? v.slice(0, max) : null);
 
-/** Content signature of a file: changes when the agent rewrites it. */
-export function signature(file) {
+// Copy from the descriptor we validated. Bound both memory and bytes even if a writer appends.
+function snapshot(found, destination) {
+  const input = openCheckedSync(found);
   try {
-    const st = fs.statSync(file);
-    return `${st.mtimeMs}:${st.size}`;
-  } catch {
-    return null;
+    const output = fs.openSync(destination, 'wx', 0o600);
+    let complete = false;
+    try {
+      const buf = Buffer.allocUnsafe(Math.min(found.size, 128 * 1024));
+      let remaining = found.size;
+      while (remaining > 0) {
+        const read = fs.readSync(input, buf, 0, Math.min(remaining, buf.length));
+        if (!read) throw new Error('file truncated during snapshot');
+        for (let offset = 0; offset < read;) offset += fs.writeSync(output, buf, offset, read - offset);
+        remaining -= read;
+      }
+      complete = true;
+    } finally {
+      fs.closeSync(output);
+      if (!complete) fs.unlinkSync(destination);
+    }
+  } finally {
+    fs.closeSync(input);
   }
 }
 
@@ -59,7 +76,7 @@ export class Store extends EventEmitter {
     this.items = [];
     this.sessions = new Map();
     this.notes = [];
-    this.settings = { bounds: null, alwaysOnTop: false, lockView: false, setupVersion: null, sidebar: true };
+    this.settings = { bounds: null, alwaysOnTop: false, lockView: false, setupVersion: null, sidebar: true, updateCheck: true };
     this.view = null;
     this.saveTimer = null;
   }
@@ -67,11 +84,23 @@ export class Store extends EventEmitter {
   load() {
     try {
       const data = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+      if (data.schema > SCHEMA) {
+        const backup = `${this.stateFile}.bak-newer`;
+        console.warn(`peek: state schema ${data.schema} is newer than ${SCHEMA}; keeping ${backup}`);
+        try {
+          fs.copyFileSync(this.stateFile, backup, fs.constants.COPYFILE_EXCL);
+        } catch (e) {
+          if (e.code !== 'EEXIST') {
+            console.warn('peek: cannot back up newer state; leaving it untouched', e);
+            this.readOnly = true;
+          }
+        }
+      }
       if (Array.isArray(data.items)) {
         this.items = data.items.filter((i) => i && typeof i.id === 'string' && (i.path || i.url));
         for (const i of this.items) {
           if (typeof i.session === 'object' && i.session) i.session = i.session.id ?? 'unknown'; // v0.1 state
-          i.revisions ??= [{ rev: i.revision ?? 1, at: i.updated ?? i.added, file: null }];
+          if (!Array.isArray(i.revisions)) i.revisions = [{ rev: i.revision ?? 1, at: i.updated ?? i.added, file: null }];
         }
       }
       for (const s of Array.isArray(data.sessions) ? data.sessions : []) if (s?.id) this.sessions.set(s.id, s);
@@ -104,8 +133,10 @@ export class Store extends EventEmitter {
 
   flush() {
     clearTimeout(this.saveTimer);
+    if (this.readOnly) return;
     const used = new Set(this.items.map((i) => i.session));
     const data = {
+      schema: SCHEMA,
       items: this.items,
       sessions: [...this.sessions.values()].filter((s) => used.has(s.id)),
       settings: this.settings,
@@ -172,8 +203,10 @@ export class Store extends EventEmitter {
         unread: false,
       };
       this.items.unshift(item);
-      if (file) this.addRevision(item);
-      else {
+      if (file) {
+        pinEntry(item);
+        this.addRevision(item);
+      } else {
         item.revision = 1;
         item.revisions.push({ rev: 1, at: now, file: null });
       }
@@ -185,8 +218,10 @@ export class Store extends EventEmitter {
     if (title) item.title = title;
     let changed = false;
     if (file) {
+      if (root !== item.root) delete item.realRoot;
       item.root = root;
       item.kind = kindOfFile(file);
+      pinEntry(item);
       changed = this.addRevision(item);
     }
     this.items.splice(this.items.indexOf(item), 1);
@@ -196,19 +231,24 @@ export class Store extends EventEmitter {
 
   /** Record a new revision if the file changed; keeps a copy so older revisions stay viewable. */
   addRevision(item) {
-    const sig = signature(item.path);
-    if (!sig || sig === item.sig) return false;
+    let found;
+    try {
+      found = entryFile(item);
+    } catch {
+      return false; // missing, replaced by a disallowed link, or no longer a regular file
+    }
+    const sig = `${found.stat.mtimeMs}:${found.size}`;
+    if (sig === item.sig) return false;
     item.sig = sig;
     item.revision += 1;
     item.updated = new Date().toISOString();
     let copy = null;
     try {
-      if (fs.statSync(item.path).size <= MAX_SNAPSHOT) {
-        const dir = path.join(this.revDir, item.id);
-        fs.mkdirSync(dir, { recursive: true });
-        const ext = extOf(item.path);
-        copy = path.join(dir, `${item.revision}${ext ? `.${ext}` : ''}`);
-        fs.copyFileSync(item.path, copy);
+      if (found.size <= MAX_SNAPSHOT) {
+        copy = this.snapshotPath(item, item.revision);
+        fs.mkdirSync(path.dirname(copy), { recursive: true, mode: 0o700 });
+        if (fs.realpathSync(path.dirname(copy)) !== path.dirname(copy)) throw new Error('invalid revision folder');
+        snapshot(found, copy);
       }
     } catch (e) {
       console.error('peek: keeping a revision failed', e);
@@ -232,9 +272,23 @@ export class Store extends EventEmitter {
     return true;
   }
 
+  snapshotPath(item, rev) {
+    if (!/^[a-f0-9]+$/.test(item.id) || !Number.isSafeInteger(rev) || rev < 1) throw new Error('invalid revision');
+    const ext = extOf(item.path);
+    return path.join(fs.realpathSync(this.home), 'revisions', item.id, `${rev}${ext ? `.${ext}` : ''}`);
+  }
+
   revisionFile(item, rev) {
     const r = item.revisions.find((x) => x.rev === rev);
-    return r?.file && fs.existsSync(r.file) ? r.file : null;
+    if (!r?.file) return null;
+    try {
+      const file = this.snapshotPath(item, rev);
+      if (fs.realpathSync(file) !== file || (r.file !== file && fs.realpathSync(r.file) !== file)) return null;
+      const stat = fs.lstatSync(file);
+      return stat.isFile() ? { file, stat, size: stat.size } : null;
+    } catch {
+      return null;
+    }
   }
 
   prune() {

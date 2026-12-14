@@ -174,6 +174,51 @@ func TestShowPrintsMobileLink(t *testing.T) {
 	receive()
 }
 
+func TestShowPrintsEachMobileLink(t *testing.T) {
+	const result = `"ok":true,"result":{"items":[` +
+		`{"id":"one","path":"/tmp/one.html","kind":"html","shown":true,"mobile_url":"https://peek.test:8443/i/one"},` +
+		`{"id":"two","path":"/tmp/two.html","kind":"html","status":"timeout","mobile_url":"https://peek.test:8443/i/two"},` +
+		`{"id":"three","path":"/tmp/three.html","kind":"html","shown":true,"mobile_url":"https://peek.test:8443/i/three"}` +
+		`]}`
+	_, receive := fakeIPC(t, result)
+	want := "timed out loading two.html (html) [id two] · phone: https://peek.test:8443/i/two\n" +
+		"one.html (html) [id one] · phone: https://peek.test:8443/i/one\n" +
+		"three.html (html) [id three] · phone: https://peek.test:8443/i/three\n"
+	if out := invoke(t, "", 5, "show", "--wait", "https://example.test/one", "https://example.test/two", "https://example.test/three"); out != want {
+		t.Fatalf("stdout = %q; want %q", out, want)
+	}
+	receive()
+}
+
+func TestShowSanitizesPageErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, plain string
+	}{
+		{"console", `"\u001b]0;hidden\u0007\u001b[31m오류\u001b[0m\b!\tmsg\u0000\u0085\u007f\r\nnext"`, "오류!\tmsg next"},
+		{"request", `"failed \u009b2K\u001b(B\u009d8;;hidden\u001b\\GET\u001bPpayload\u009c /main.css"`, "failed GET /main.css"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := `{"items":[{"id":"ab12cd","path":"/tmp/report.html","kind":"html","shown":true,"errors":[` + tc.raw + `]}]}`
+			_, receive := fakeIPC(t, `"ok":true,"result":`+result)
+			want := "shown report.html (html) [id ab12cd]\n" + tc.plain + "\n"
+			if out := invoke(t, "", 0, "show", "https://example.test/report", "--wait"); out != want {
+				t.Fatalf("stdout = %q; want %q", out, want)
+			}
+			receive()
+		})
+	}
+}
+
+func TestShowEscapesLiteralC1InJSON(t *testing.T) {
+	const result = `{"items":[{"id":"ab12cd","shown":true,"errors":["` + "\u009b2K failed" + `"]}]}`
+	_, receive := fakeIPC(t, `"ok":true,"result":`+result)
+	want := strings.Replace(result, "\u009b", `\u009b`, 1) + "\n"
+	if out := invoke(t, "", 0, "show", "https://example.test/report", "--wait", "--json"); out != want {
+		t.Fatalf("stdout = %q; want %q", out, want)
+	}
+	receive()
+}
+
 func decodeArgs[T any](t *testing.T, req wireRequest, cmd string) T {
 	t.Helper()
 	if req.Version != 1 || req.Cmd != cmd {
@@ -379,6 +424,46 @@ func TestNotesSessionOnlyWhenExplicit(t *testing.T) {
 			if len(a) != 3 || a[tc.key] != tc.value || a["wait"] != false || a["timeout"] != float64(600) {
 				t.Fatalf("notes args = %+v", a)
 			}
+		})
+	}
+}
+
+func TestAppVersionWarning(t *testing.T) {
+	const result = `{"version":"server-version","pid":123}`
+	const different = "99.0.0"
+	warning := "peek: the app (v" + different + ") and this command (v" + version + ") differ; quit and reopen peek\n"
+	for _, tc := range []struct {
+		name, appVersion string
+		reply, out, err  string
+		exit             int
+	}{
+		{"old app", "", `"ok":true,"result":` + result, result, "", 0},
+		{"matching app", version, `"ok":true,"result":` + result, result, "", 0},
+		{"different app", different, `"ok":true,"result":` + result, result, warning, 0},
+		{"error envelope", different, `"ok":false,"error":{"code":"unauthorized","message":"bad token"}`,
+			`{"error":{"code":"unauthorized","message":"bad token"}}`, warning, 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := tc.reply
+			if tc.appVersion != "" {
+				reply += fmt.Sprintf(`,"app_version":%q`, tc.appVersion)
+			}
+			_, receive := fakeIPC(t, reply)
+			var out, stderr bytes.Buffer
+			o, err := parse([]string{"ping", "--json"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code := runNative(o, streams{strings.NewReader(""), &out, &stderr}); code != tc.exit {
+				t.Fatalf("exit = %d; want %d", code, tc.exit)
+			}
+			if got := out.String(); got != tc.out+"\n" {
+				t.Fatalf("stdout = %q; want %q", got, tc.out+"\n")
+			}
+			if got := stderr.String(); got != tc.err {
+				t.Fatalf("stderr = %q; want %q", got, tc.err)
+			}
+			receive()
 		})
 	}
 }

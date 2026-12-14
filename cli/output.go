@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 type resultItem struct {
@@ -42,9 +45,99 @@ func (i resultItem) showOutcome() (verb string, code, priority int) {
 	}
 }
 
-var lineBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+func delOrC1(r rune) bool { return r >= '\x7f' && r <= '\u009f' }
 
-func oneLine(s string) string { return lineBreaks.Replace(s) }
+func terminalControl(r rune) bool {
+	return r < ' ' && r != '\t' || delOrC1(r)
+}
+
+func oneLine(s string) string {
+	at := strings.IndexFunc(s, terminalControl)
+	if at < 0 {
+		return s
+	}
+	var text strings.Builder
+	for at >= 0 {
+		text.WriteString(s[:at])
+		control, size := utf8.DecodeRuneInString(s[at:])
+		s = s[at+size:]
+		switch control {
+		case '\r', '\n':
+			if control == '\r' && strings.HasPrefix(s, "\n") {
+				s = s[1:]
+			}
+			text.WriteByte(' ')
+		case '\x1b':
+			if len(s) == 0 {
+				break
+			}
+			switch s[0] {
+			case '[':
+				s = skipCSI(s[1:])
+			case ']', 'P', 'X', '^', '_':
+				s = skipControlString(s[1:], s[0] == ']')
+			default:
+				// ESC sequences can have intermediate bytes before the final byte.
+				i := 0
+				for i < len(s) && s[i] >= 0x20 && s[i] <= 0x2f {
+					i++
+				}
+				if i < len(s) && s[i] >= 0x30 && s[i] <= 0x7e {
+					i++
+				}
+				s = s[i:]
+			}
+		case '\u009b':
+			s = skipCSI(s)
+		case '\u009d', '\u0090', '\u0098', '\u009e', '\u009f':
+			s = skipControlString(s, control == '\u009d')
+		}
+		at = strings.IndexFunc(s, terminalControl)
+	}
+	text.WriteString(s)
+	return text.String()
+}
+
+func skipCSI(s string) string {
+	i := 0
+	for i < len(s) && s[i] >= 0x20 && s[i] <= 0x3f {
+		i++
+	}
+	if i < len(s) && s[i] >= 0x40 && s[i] <= 0x7e {
+		i++
+	}
+	return s[i:]
+}
+
+func skipControlString(s string, osc bool) string {
+	for i, r := range s {
+		switch {
+		case r == '\u009c':
+			return s[i+2:]
+		case r == '\x1b' && i+1 < len(s) && s[i+1] == '\\':
+			return s[i+2:]
+		case r == '\a' && osc:
+			return s[i+1:]
+		}
+	}
+	return ""
+}
+
+// JSON already escapes C0 in strings, but permits literal DEL and C1 characters.
+func printJSONResult(w io.Writer, result json.RawMessage) {
+	for {
+		at := bytes.IndexFunc(result, delOrC1)
+		if at < 0 {
+			break
+		}
+		_, _ = w.Write(result[:at])
+		control, size := utf8.DecodeRune(result[at:])
+		fmt.Fprintf(w, "\\u%04x", control)
+		result = result[at+size:]
+	}
+	_, _ = w.Write(result)
+	_, _ = io.WriteString(w, "\n")
+}
 
 func printResult(s streams, asJSON bool, command string, result json.RawMessage) int {
 	var lines []string
@@ -66,28 +159,41 @@ func printResult(s streams, asJSON bool, command string, result json.RawMessage)
 			lines = append(lines, "No artifacts.")
 			break
 		}
-		first := r.Items[0]
+		reported := 1
+		hasError := false
 		if command == "show" {
-			verb, code, priority := first.showOutcome()
-			for _, i := range r.Items[1:] {
-				if nextVerb, nextCode, nextPriority := i.showOutcome(); nextPriority > priority {
-					first, verb, code, priority = i, nextVerb, nextCode, nextPriority
+			primary := 0
+			verb, code, priority := r.Items[primary].showOutcome()
+			for i := 1; i < len(r.Items); i++ {
+				if nextVerb, nextCode, nextPriority := r.Items[i].showOutcome(); nextPriority > priority {
+					primary, verb, code, priority = i, nextVerb, nextCode, nextPriority
 				}
 			}
 			exit = code
+			if asJSON {
+				break
+			}
+			first := r.Items[primary]
 			line := verb + " " + first.label()
 			if first.MobileURL != "" {
 				line += " · phone: " + oneLine(first.MobileURL)
 			}
 			lines = append(lines, line)
 			if len(first.Errors) > 0 {
+				hasError = true
 				lines = append(lines, oneLine(first.Errors[0]))
 			}
+			for i, item := range r.Items {
+				if i != primary && item.MobileURL != "" {
+					lines = append(lines, item.label()+" · phone: "+oneLine(item.MobileURL))
+					reported++
+				}
+			}
 		} else {
-			lines = append(lines, first.label())
+			lines = append(lines, r.Items[0].label())
 		}
-		if len(r.Items) > 1 && len(lines) < 2 {
-			lines = append(lines, fmt.Sprintf("%d more artifact(s); use --json for details.", len(r.Items)-1))
+		if !hasError && reported < len(r.Items) {
+			lines = append(lines, fmt.Sprintf("%d more artifact(s); use --json for details.", len(r.Items)-reported))
 		}
 	case "notes":
 		var r struct {
@@ -179,7 +285,7 @@ func printResult(s streams, asJSON bool, command string, result json.RawMessage)
 		lines = append(lines, fmt.Sprintf("peek %s is running (PID %d).", oneLine(r.Version), r.PID))
 	}
 	if asJSON {
-		fmt.Fprintf(s.out, "%s\n", result)
+		printJSONResult(s.out, result)
 	} else {
 		for _, line := range lines {
 			fmt.Fprintln(s.out, line)

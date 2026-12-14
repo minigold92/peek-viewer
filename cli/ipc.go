@@ -64,10 +64,17 @@ type request struct {
 }
 
 type response struct {
-	ID     string          `json:"id"`
-	OK     bool            `json:"ok"`
-	Result json.RawMessage `json:"result"`
-	Error  *cliError       `json:"error"`
+	ID         string          `json:"id"`
+	OK         bool            `json:"ok"`
+	Result     json.RawMessage `json:"result"`
+	Error      *cliError       `json:"error"`
+	AppVersion string          `json:"app_version"`
+}
+
+type ipcClient struct {
+	home          string
+	stderr        io.Writer
+	warnedVersion bool
 }
 
 func readHomeFile(home, name string) (string, error) {
@@ -109,8 +116,8 @@ func connect(home string) (net.Conn, *cliError) {
 	return nil, unavailable("cannot connect to the peek app after starting it")
 }
 
-func exchange(home, command string, args any, timeout time.Duration) (json.RawMessage, *cliError) {
-	conn, e := connect(home)
+func (c *ipcClient) exchange(command string, args any, timeout time.Duration) (json.RawMessage, *cliError) {
+	conn, e := connect(c.home)
 	if e != nil {
 		return nil, e
 	}
@@ -118,7 +125,7 @@ func exchange(home, command string, args any, timeout time.Duration) (json.RawMe
 	if e := authenticateEndpoint(conn); e != nil {
 		return nil, e
 	}
-	token, err := readHomeFile(home, "token")
+	token, err := readHomeFile(c.home, "token")
 	if err != nil || token == "" {
 		return nil, failure("unauthorized", 6, "cannot read the peek authentication token; restart the app")
 	}
@@ -148,6 +155,11 @@ func exchange(home, command string, args any, timeout time.Duration) (json.RawMe
 	var reply response
 	if err := json.Unmarshal(data, &reply); err != nil || reply.ID != id {
 		return nil, internal(errors.New("invalid response from the peek app"))
+	}
+	if !c.warnedVersion && reply.AppVersion != "" && reply.AppVersion != version {
+		fmt.Fprintf(c.stderr, "peek: the app (v%s) and this command (v%s) differ; quit and reopen peek\n",
+			oneLine(reply.AppVersion), oneLine(version))
+		c.warnedVersion = true
 	}
 	if !reply.OK && reply.Error != nil {
 		return nil, appError(reply.Error)

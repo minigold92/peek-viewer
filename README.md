@@ -53,15 +53,33 @@ window reloads to r2 without anyone touching it.
 | Windows x64 | `peek-setup-<version>-win-x64.exe` | Installs for the current user, no admin rights. SmartScreen: **More info → Run anyway**. |
 | Windows on ARM | `peek-setup-<version>-win-arm64.exe` | Same as above. |
 
-Downloads are on the [Releases](https://github.com/minigold92/peek-viewer/releases) page. Intel Macs and Linux can
-[build from source](#build-from-source).
+Downloads are on the [Releases](https://github.com/minigold92/peek-viewer/releases) page (the `.zip` next to the
+`.dmg` holds the same Mac app). Intel Macs and Linux have no package yet; see [Status](#status).
 
 On first launch peek sets itself up (menu **CLI·스킬 설치** runs it again):
 
 | | macOS | Windows |
 | --- | --- | --- |
 | `peek` command | `~/.local/bin/peek` → the binary inside the app | `%LOCALAPPDATA%\peek\bin\peek.exe`, added to your user `PATH` |
-| Agent skill | `~/.agents/skills/peek/SKILL.md`, linked into `~/.claude/skills/peek` | Same places (copied instead of linked) |
+| Agent skill | `~/.agents/skills/peek/SKILL.md`, linked into `~/.claude/skills/peek` if `~/.claude/skills` exists | Same places (copied instead of linked) |
+
+- macOS: if `peek` is not found, add `~/.local/bin` to your `PATH`. Windows: open a new terminal after the first
+  launch so it picks up the new `PATH`.
+- Agents that are already running read the skill on their next session.
+
+### Updates
+
+peek checks GitHub Releases once a day and shows a notification when a new version is out (menu **업데이트 확인**
+checks now; the same menu turns it off). It never downloads or installs anything by itself. To update, quit peek,
+install the new version over the old one, and open it again: it refreshes the `peek` command and the skill.
+
+- Your list, revisions, notes and phone setting are kept. The phone link stays the same.
+- If you edited `SKILL.md`, peek leaves your copy alone and says so instead of overwriting it.
+- macOS, because the app is unsigned: Gatekeeper asks again (**Open Anyway**), and if you use
+  [docking](#beside-your-terminal), turn peek's Accessibility permission off and on again.
+- If you installed the Herdr mod from `integrations/herdr`, copy it again when its file changes in a release.
+- If the app and the `peek` command come from different versions (you updated while peek was running), the
+  command prints a one-line warning: quit and reopen peek.
 
 ## Quick start
 
@@ -172,17 +190,24 @@ When you are away from the desk and talking to your agents from a phone (for exa
 
 1. Install Tailscale on the computer and the phone and sign in to the same account.
 2. In peek, turn on **폰에서 보기 (Tailscale)** in the menu, or run `peek mobile on`.
-3. Open `https://<your-computer>.<tailnet>.ts.net/peek/` on the phone. Add it to the home screen if you like.
+3. Open `https://<your-computer>.<tailnet>.ts.net:8443/` on the phone (`peek mobile status` prints it).
+   Add it to the home screen if you like.
 
-While it is on, `peek` prints a phone link for every file (`· phone: https://…/peek/i/<id>`), and agents pass
+While it is on, `peek` prints a phone link for every file (`· phone: https://…:8443/i/<id>`), and agents pass
 it on in their replies, so you can tap it right in the terminal. Notes you send from the phone reach
 `peek notes --wait` like the ones from the desktop.
 
 - Only your own Tailscale login gets in; tagged devices and other people's shared devices are refused.
-- peek adds a `/peek` path to `tailscale serve` on port 443 and leaves every other path alone. It refuses to start
-  if 443 is published to the internet with Funnel.
+- peek publishes its own HTTPS port, 8443, with `tailscale serve`, so no other site on your computer shares its
+  browser origin. It never touches other ports and refuses to start if 8443 is already used by something else
+  or is published to the internet with Funnel.
+- If your tailnet policy restricts ports, allow TCP 8443 from your phone to the computer.
 - On the phone, HTML still runs its JavaScript and CDN scripts but cannot make network requests
-  (`fetch`, XHR, WebSocket), because a phone browser cannot keep it away from your LAN and tailnet. Popups don't open.
+  (`fetch`, XHR, WebSocket), because a phone browser cannot keep it away from your LAN and tailnet. Images and
+  media can still load from the internet, so a page can tell that it was opened. Popups don't open.
+- The phone setting survives restarts: `tailscale serve` keeps the mapping while peek is closed, and peek checks it
+  is still its own when it starts. On a computer shared by several users, other local users may be able to read
+  the `tailscale serve` configuration.
 
 ## Security model
 
@@ -193,11 +218,16 @@ Agents write HTML that runs code, and the preview is a real browser. peek keeps 
 | JavaScript, CDN scripts and fonts, `fetch` to the internet | `localhost`, `127.0.0.0/8`, `::1`, private and link-local ranges, cloud metadata (`169.254.169.254`), and DNS names that resolve to them |
 | Files inside the artifact's own folder | `file:` URLs, `..` traversal (encoded too), symlinks that lead outside, hidden paths such as `.env` and `.git` |
 | A `localhost` URL you opened yourself (that origin only) | Other artifacts' files, peek's own data, camera, microphone, geolocation |
-| Downloads, after asking where to save | Pop-up windows (links open in your browser instead) |
+| Downloads, after asking where to save | Pop-up windows (links open in your browser after a click, otherwise peek asks first) |
 
 - Each artifact gets its own origin (`peek-artifact://<id>/`) in a sandboxed, in-memory session with no Node.js.
+- Older revisions are copied only after the same checks, so a file later swapped for a symlink to somewhere else is
+  not archived.
 - The CLI talks to the app over a per-user channel (a `0600` Unix socket, or a named pipe whose owner is checked on
   Windows) with a random token.
+- Console errors and notes come from a page or a person; the skill tells agents to treat them as data, not
+  instructions.
+- Found a vulnerability? See [SECURITY.md](SECURITY.md).
 - The end-to-end test runs these probes from inside a real preview on every CI run:
   [`app/test/e2e.mjs`](app/test/e2e.mjs).
 
@@ -226,7 +256,8 @@ peek is young and used daily on macOS.
 - Builds are unsigned (see [Install](#install)).
 - Windows is covered by CI (unit tests, the end-to-end test and installer builds) but has had little hands-on use.
   Reports are welcome.
-- Linux: the CLI builds, and inside WSL it forwards to the Windows app. There is no Linux app package yet.
+- Intel Macs: no package; `npm start` runs it from source.
+- Linux: no app. Inside WSL the CLI forwards to the Windows app.
 
 ## Build from source
 
@@ -235,6 +266,7 @@ Needs Node 22+ and Go 1.27+.
 ```sh
 cd app
 npm install
+npm run cli        # build the peek CLI for every platform into resources/bin
 npm start          # run from source (PEEK_HOME=/tmp/x keeps your data apart)
 npm run dist:mac   # ../dist/peek-<version>-mac-arm64.dmg and .zip
 npm run dist:win   # ../dist/peek-setup-<version>-win-{x64,arm64}.exe
@@ -245,8 +277,8 @@ npm run dist:win   # ../dist/peek-setup-<version>-win-{x64,arm64}.exe
 ### Tests
 
 ```sh
-cd cli && go test ./...  # CLI: argument parsing, session detection, transport
-cd app && npm test       # syntax check, UI tests in headless Chrome, end-to-end test of the real app
+(cd cli && go test ./...)  # CLI: argument parsing, session detection, transport
+(cd app && npm test)       # syntax check, UI tests, end-to-end test of the real app, phone server test
 ```
 
 ## Uninstall

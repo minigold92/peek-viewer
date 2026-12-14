@@ -42,11 +42,11 @@ const eventually = async (read, reason, timeout = 8000) => {
   throw new Error(reason);
 };
 
-function rawGet(origin, pathname) {
+function rawGet(origin, pathname, extraHeaders) {
   // fetch()/WHATWG URL remove literal and percent-encoded dot segments before sending them.
   return new Promise((resolve, reject) => {
     const { hostname, port } = new URL(origin);
-    const req = http.request({ hostname, port, path: pathname, headers, signal: AbortSignal.timeout(5000) }, (res) => {
+    const req = http.request({ hostname, port, path: pathname, headers: { ...headers, ...extraHeaders }, signal: AbortSignal.timeout(5000) }, (res) => {
       res.on('end', () => resolve(res.statusCode));
       res.on('error', reject);
       res.resume();
@@ -128,13 +128,15 @@ async function testServeOwnership() {
   const config = path.join(dir, 'config.json');
   const mock = path.join(dir, 'cli.cjs');
   const host = 'test-device.example.ts.net';
-  const addr = `${host}:443`;
-  const existing = { TCP: { 443: { HTTPS: true } }, Web: { [addr]: { Handlers: { '/': { Text: 'leave alone' }, '/report': { Proxy: 'http://127.0.0.1:8766' } } } } };
+  const addr = `${host}:8443`;
+  const legacy = `${host}:443`;
+  const other = { '/': { Text: 'leave alone' }, '/report': { Proxy: 'http://127.0.0.1:8766' } };
+  const existing = { TCP: { 443: { HTTPS: true } }, Web: { [legacy]: { Handlers: other } } };
   const writeConfig = (value) => writeFileSync(config, JSON.stringify(value));
   const readConfig = () => JSON.parse(readFileSync(config, 'utf8'));
   mkdirSync(dir);
   writeFileSync(mock, `const assert = require('node:assert/strict'), fs = require('node:fs');
-const args = process.argv.slice(2), file = ${JSON.stringify(config)}, addr = ${JSON.stringify(addr)};
+const args = process.argv.slice(2), file = ${JSON.stringify(config)}, host = ${JSON.stringify(host)};
 if (args.join(' ') === 'status --json') {
   process.stdout.write(JSON.stringify({BackendState: 'Running', Self: { DNSName: ${JSON.stringify(`${host}.`)}, UserID: 7 }, User: { 7: { LoginName: 'me@example.com' } }}));
 } else {
@@ -142,16 +144,28 @@ if (args.join(' ') === 'status --json') {
   if (args.join(' ') === 'serve status --json') process.stdout.write(JSON.stringify(cfg));
   else {
     assert.strictEqual(args.shift(), 'serve');
-    if (args[0] === '--bg') {
-      assert.deepStrictEqual(args.slice(1, 4), ['--https=443', '--set-path', '/peek']);
-      assert.strictEqual(args.length, 5);
-      if (!/^http:\\/\\/127\\.0\\.0\\.1:\\d+\\/[a-f0-9]{64}$/.test(args[4])) throw new Error('bad proxy target');
-      cfg.TCP[443] = { HTTPS: true };
+    const bg = args[0] === '--bg';
+    if (bg) args.shift();
+    const [flag, setPath, mount, target] = args;
+    assert.strictEqual(args.length, 4);
+    assert.match(flag, /^--https=\\d+$/);
+    assert.strictEqual(setPath, '--set-path');
+    const port = flag.split('=')[1], addr = host + ':' + port;
+    if (bg) {
+      assert.strictEqual(mount, '/');
+      if (!/^http:\\/\\/127\\.0\\.0\\.1:\\d+\\/[a-f0-9]{64}$/.test(target)) throw new Error('bad proxy target');
+      cfg.TCP[port] = { HTTPS: true };
       cfg.Web[addr] ??= { Handlers: {} };
-      cfg.Web[addr].Handlers['/peek'] = { Proxy: args[4] };
+      cfg.Web[addr].Handlers[mount] = { Proxy: target };
     } else {
-      assert.deepStrictEqual(args, ['--https=443', '--set-path', '/peek', 'off']);
-      delete cfg.Web[addr].Handlers['/peek'];
+      assert.strictEqual(target, 'off');
+      const handlers = cfg.Web[addr].Handlers;
+      assert.ok(handlers[mount]);
+      delete handlers[mount];
+      if (!Object.keys(handlers).length) {
+        delete cfg.Web[addr];
+        delete cfg.TCP[port];
+      }
     }
     fs.writeFileSync(file, JSON.stringify(cfg));
   }
@@ -164,30 +178,139 @@ if (args.join(' ') === 'status --json') {
   const mobile = makeMobile();
   const replacement = makeMobile();
   try {
-    const foreground = { ...existing, Foreground: { 'another-screen': { TCP: { 443: { TCPForward: '127.0.0.1:3000' } } } } };
-    writeConfig(foreground);
-    await assert.rejects(mobile.start(), { code: 'unavailable' });
-    assert.deepEqual(readConfig(), foreground);
-    const taken = { ...existing, Web: { [addr]: { Handlers: { ...existing.Web[addr].Handlers, '/peek': { Proxy: 'http://127.0.0.1:9/other' } } } } };
-    writeConfig(taken);
-    await assert.rejects(mobile.start(), { code: 'unavailable' });
-    assert.deepEqual(readConfig(), taken);
+    const taken = { ...existing, TCP: { ...existing.TCP, 8443: { HTTPS: true } } };
+    for (const conflict of [
+      { ...existing, Foreground: { 'another-screen': { TCP: { 8443: { TCPForward: '127.0.0.1:3000' } } } } },
+      { ...existing, TCP: { ...existing.TCP, 8443: { TCPForward: '127.0.0.1:3000' } } },
+      taken,
+      { ...taken, Web: { ...existing.Web, [addr]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:9/other' } } } } },
+      { ...taken, Web: { ...existing.Web, [addr]: { Handlers: { '/report': other['/report'] } } } },
+      { ...taken, Web: { ...existing.Web, 'elsewhere.example.ts.net:8443': { Handlers: other } } },
+    ]) {
+      writeConfig(conflict);
+      await assert.rejects(mobile.start(), { code: 'unavailable', message: /8443.*settings\.mobilePort/ });
+      assert.deepEqual(readConfig(), conflict);
+      assert.equal(mobile.status().enabled, false);
+    }
     const funnel = { ...existing, AllowFunnel: { [addr]: true } };
     writeConfig(funnel);
-    await assert.rejects(mobile.start(), /Funnel/);
+    await assert.rejects(mobile.start(), /Funnel.*8443/);
     assert.deepEqual(readConfig(), funnel);
-    writeConfig(existing);
+
+    const secret = readFileSync(path.join(home, 'mobile-secret'), 'utf8').trim();
+    const withLegacy = (proxy) => ({ ...existing, Web: { [legacy]: { Handlers: { ...other, '/peek': { Proxy: proxy } } } } });
+    writeConfig(withLegacy(`http://127.0.0.1:8765/${secret}/`));
     await mobile.start();
-    assert.equal(mobile.status().url, `https://${host}/peek/`);
-    assert.equal(readConfig().Web[addr].Handlers['/report'].Proxy, 'http://127.0.0.1:8766', 'other 443 handlers stay');
+    assert.deepEqual(mobile.status(), { enabled: true, url: `https://${addr}/`, owner, error: null });
+    assert.equal(mobile.itemUrl('abc'), `https://${addr}/i/abc`);
+    assert.ok(JSON.stringify(readConfig().Web[legacy].Handlers) === JSON.stringify(other), 'only the old peek handler was removed');
+    const backend = new URL(readConfig().Web[addr].Handlers['/'].Proxy);
+    assert.ok(backend.pathname === `/${secret}`, 'root mount targets the installation secret');
+    assert.equal(await rawGet(backend.origin, `${backend.pathname}/`, { Host: addr }), 200);
+    assert.equal(await rawGet(backend.origin, `${backend.pathname}/api/session`, { Host: host }), 403);
+    assert.equal(await rawGet(backend.origin, `${backend.pathname}/api/session`, { Host: `${host}:9443` }), 403);
+    assert.equal(await rawGet(backend.origin, '/api/session', { Host: addr }), 404);
+    const shared = readConfig();
+    shared.Web[addr].Handlers['/report'] = other['/report'];
+    writeConfig(shared);
+    await assert.rejects(replacement.start(), /8443.*settings\.mobilePort/);
+    assert.ok(JSON.stringify(readConfig()) === JSON.stringify(shared), 'even our own root cannot share an origin');
+    delete shared.Web[addr].Handlers['/report'];
+    writeConfig(shared);
     await replacement.start();
     await mobile.stop();
-    assert.ok(readConfig().Web[addr]?.Handlers['/peek']?.Proxy, 'old instance does not remove its replacement');
+    assert.ok(readConfig().Web[addr]?.Handlers['/']?.Proxy, 'old instance does not remove its replacement');
     await replacement.stop();
-    assert.ok(JSON.stringify(readConfig()) === JSON.stringify(existing), 'only the unrelated share remains');
-    console.log('PASS fake Tailscale: /peek on 443 next to other handlers; foreign /peek, foreground and Funnel refused; same peek target replaces safely');
+    assert.deepEqual(readConfig(), existing);
+
+    const foreign = withLegacy('http://127.0.0.1:8765/' + 'a'.repeat(64));
+    writeConfig(foreign);
+    mobile.store.settings.mobilePort = 9443;
+    await mobile.start();
+    assert.equal(mobile.status().url, `https://${host}:9443/`);
+    await mobile.stop();
+    assert.deepEqual(readConfig(), foreign, 'a foreign /peek on 443 was not migrated');
+    mobile.store.settings.mobilePort = 443;
+    await assert.rejects(mobile.start(), /443.*settings\.mobilePort/);
+    assert.deepEqual(readConfig(), foreign);
+    writeConfig({ TCP: {}, Web: {} });
+    await mobile.start();
+    assert.equal(mobile.status().url, `https://${host}/`);
+    const extra = readConfig();
+    extra.Web[legacy].Handlers['/report'] = other['/report'];
+    writeConfig(extra);
+    await mobile.stop();
+    assert.deepEqual(readConfig().Web[legacy].Handlers, { '/report': other['/report'] });
+    mobile.store.settings.mobilePort = 65536;
+    await assert.rejects(mobile.start(), /settings\.mobilePort/);
+    console.log('PASS fake Tailscale: dedicated origin, strict Host, port conflicts, Funnel, safe 443 migration, replacement and cleanup');
   } finally {
     await Promise.all([replacement.stop(), mobile.stop()]);
+  }
+}
+
+async function testPhoneScreen(cdp) {
+  // A real listener in this process lets us drop SSE and discard server-side watches while
+  // keeping the phone on the same URL, as Tailscale would across an app restart.
+  const dir = path.join(tmp, 'screen-home');
+  mkdirSync(dir);
+  const store = new Store(dir);
+  const file = path.join(scene, 'phone.html');
+  writeFileSync(file, '<p>first</p>');
+  const session = { id: 'phone', name: 'Phone', label: 'CLI', kind: 'cli' };
+  const { item } = store.upsert({ path: file, root: scene, session });
+  const mobile = new Mobile({
+    store, version: 'test', testOwner: owner,
+    listState: () => ({ sessions: [{ ...session, itemIds: [item.id] }], items: { [item.id]: item } }),
+  });
+  store.on('change', () => mobile.stateChanged());
+  store.on('note', (note) => mobile.noteAdded(note));
+  const evaluate = async (expression) => {
+    const result = await cdp.call('Runtime.evaluate', { expression, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    return result.result.value;
+  };
+  const loaded = (rev) => evaluate(`document.querySelector('#progress')?.hidden &&
+    document.querySelector('#stage iframe:not(.pending)')?.src.endsWith('?rev=${rev}')`);
+  try {
+    await mobile.start();
+    await cdp.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await cdp.call('Page.navigate', { url: mobile.itemUrl(item.id) });
+    await eventually(() => loaded(1), 'initial phone preview did not load');
+
+    const [stream] = mobile.clients;
+    const closed = once(stream, 'close', { signal: AbortSignal.timeout(5000) });
+    stream.destroy();
+    await closed;
+    mobile.viewed.clear();
+    await eventually(() => mobile.clients.size, 'phone did not reconnect to SSE');
+    writeFileSync(file, '<p>second revision after reconnect</p>');
+    await eventually(() => loaded(2), 'editing after SSE reconnect did not refresh the phone');
+
+    // Keep r2 visible while r3 is on the server and its frame is still loading.
+    await cdp.call('Fetch.enable', { patterns: [{ urlPattern: `*/v/${item.id}*` }] });
+    writeFileSync(file, '<p>third</p>');
+    await eventually(() => evaluate(`document.querySelector('#rev-txt').textContent === 'r3' &&
+      !!document.querySelector('#stage iframe.pending')`), 'new preview did not start loading');
+    await evaluate(`{
+      const field = document.querySelector('#note');
+      field.value = '  first note  ';
+      field.dispatchEvent(new Event('input'));
+      document.querySelector('#send').click();
+      field.value = 'next draft';
+      field.dispatchEvent(new Event('input'));
+    }`);
+    await eventually(() => store.notes.length && evaluate(`!document.querySelector('#send').disabled`), 'note did not finish sending or erased the new draft');
+    assert.equal(store.notes[0].revision, 2, 'a note follows the frame still visible, not the newest state');
+    assert.equal(store.notes[0].text, 'first note');
+    assert.equal(await evaluate(`document.querySelector('#note').value`), 'next draft');
+    await cdp.call('Fetch.disable');
+    await eventually(() => loaded(3), 'third phone preview did not load');
+    assert.equal(await evaluate(`document.querySelector('#note').value`), 'next draft');
+    console.log('PASS Chrome phone: visible revision attribution, in-flight draft preservation and file refresh after SSE reconnect');
+  } finally {
+    await mobile.stop();
+    store.flush();
   }
 }
 
@@ -219,18 +342,24 @@ try {
   }
   writeFileSync(path.join(scene, 'index.html'), `<!doctype html><meta charset="utf-8"><title>starting</title>
 <script>
-const rules = [];
+let blocked = 0;
 addEventListener('securitypolicyviolation', e => {
-  if (e.effectiveDirective === 'connect-src') rules.push(new URL(e.blockedURI).host);
+  if (e.effectiveDirective === 'connect-src') document.documentElement.dataset.violations = String(++blocked);
 });
-Promise.all(['/api/state', 'https://example.com'].map(url => fetch(url).then(() => 'allowed', () => 'blocked'))).then(result => {
-  document.title = result.join(',');
-  document.documentElement.dataset.violations = '0';
-  const timer = setInterval(() => {
-    document.documentElement.dataset.violations = String(new Set(rules).size);
-    if (rules.length >= 2) clearInterval(timer);
-  }, 10);
+const xhr = new Promise(resolve => {
+  const request = new XMLHttpRequest();
+  request.open('GET', '/api/session');
+  request.onload = () => resolve('allowed');
+  request.onerror = () => resolve('blocked');
+  request.send();
 });
+const socket = new Promise(resolve => {
+  const ws = new WebSocket('ws://' + location.host + '/socket');
+  ws.onopen = () => resolve('allowed');
+  ws.onerror = () => resolve('blocked');
+});
+const requests = ['/api/state', 'https://example.com'].map(url => fetch(url).then(() => 'allowed', () => 'blocked'));
+Promise.all([...requests, xhr, socket]).then(result => { document.title = result.join(','); });
 </script>`);
   const md = '# Report\n\nLiteral </script> stays text.\n';
   const csv = 'name,amount\nalpha,10\n';
@@ -330,8 +459,15 @@ Promise.all(['/api/state', 'https://example.com'].map(url => fetch(url).then(() 
   assert.match(policy, /connect-src 'none'/);
   assert.doesNotMatch(policy, /allow-same-origin|allow-popups/);
   assert.doesNotMatch(policy, /script-src[^;]* https:(?:\s|;)/, 'scripts only from this server and listed CDNs');
+  assert.ok(policy.includes(`worker-src ${base.origin} blob:;`), 'workers only from this server and blobs');
+  assert.match(policy, /script-src [^;]*https:\/\/cdn\.jsdelivr\.net/);
   await itemView.arrayBuffer();
   const asset = `a/${html.id}/`;
+  writeFileSync(path.join(scene, 'worker.js'), 'self.onmessage = () => self.postMessage(1);');
+  const worker = await get(`${asset}worker.js`);
+  assert.equal(worker.headers.get('content-security-policy'), policy, 'worker files carry the same network restrictions');
+  assert.equal(worker.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  await worker.arrayBuffer();
   for (const candidate of [`${asset}../outside.txt`, `${asset}%2e%2e/outside.txt`, `${asset}.env`, ...(symlink ? [`${asset}outside-link.txt`] : [])]) {
     assert.equal(await rawGet(base.origin, `${base.pathname}${candidate}`), 403, candidate);
   }
@@ -347,6 +483,30 @@ Promise.all(['/api/state', 'https://example.com'].map(url => fetch(url).then(() 
   assert.equal((await request(`a/${privateItem.id}/private-fixture.txt`)).status, 403);
   assert.equal((await request(`v/${privateItem.id}?rev=1`)).status, 403);
   console.log('PASS traversal, hidden, protected and unlisted assets are blocked; sandbox and byte ranges are present');
+
+  mkdirSync(path.join(scene, 'r1'));
+  const nestedPath = path.join(scene, 'r1', 'index.html');
+  writeFileSync(nestedPath, '<p>old</p>');
+  const nested = await show('r1/index.html', '--root', scene);
+  writeFileSync(nestedPath, '<p>new entry</p>');
+  await show('r1/index.html', '--root', scene);
+  const current = await get(`v/${nested.id}`);
+  assert.ok(current.url.endsWith(`/a/${nested.id}/r1/index.html`));
+  assert.equal(await current.text(), '<p>new entry</p>');
+  const archived = await get(`v/${nested.id}?rev=1`);
+  assert.ok(archived.url.endsWith(`/r/1/${nested.id}/r1/index.html`));
+  assert.equal(archived.headers.get('content-security-policy'), policy);
+  assert.equal(await archived.text(), '<p>old</p>');
+  const relativeWorker = await get(new URL('../worker.js', archived.url));
+  assert.equal(relativeWorker.headers.get('content-security-policy'), policy);
+  assert.equal(await relativeWorker.text(), 'self.onmessage = () => self.postMessage(1);');
+  assert.equal(await rawGet(base.origin, `${base.pathname}r/1/${nested.id}/%2e%2e/outside.txt`), 403);
+  const onOld = await post('api/note', { id: nested.id, text: 'first version', revision: 1 });
+  assert.equal(onOld.status, 200);
+  assert.equal((await onOld.json()).revision, 1);
+  assert.equal((await command('notes', nested.id)).notes[0].revision, 1);
+  assert.equal((await post('api/note', { id: nested.id, text: 'not a revision', revision: 3 })).status, 400);
+  console.log('PASS real r1 folder and old revisions have distinct paths; notes keep their explicit revision');
 
   const m = await show('report.md', '--focus');
   const c = await show('table.csv', '--focus');
@@ -377,7 +537,7 @@ Promise.all(['/api/state', 'https://example.com'].map(url => fetch(url).then(() 
   assert.equal(changed.revision, 2);
   assert.equal((await getContent(m.id)).text, updated);
   assert.equal((await getContent(m.id, 1)).text, md);
-  assert.equal(await (await get(`a/${m.id}/r1/report.md`)).text(), md);
+  assert.equal(await (await get(`r/1/${m.id}/report.md`)).text(), md);
   assert.equal((await request(`v/${m.id}?rev=99`)).status, 404);
   await changedReader.cancel();
   console.log('PASS Markdown/CSV inline content and mobile-only file edits with kept revisions');
@@ -402,10 +562,10 @@ Promise.all(['/api/state', 'https://example.com'].map(url => fetch(url).then(() 
       expression: '[document.title, document.documentElement.dataset.violations, self.origin]', returnByValue: true,
     });
     const actual = result.result?.value;
-    return actual?.[1] === '2' && actual;
-  }, 'Chrome did not report both CSP connect-src violations');
-  assert.deepEqual(blocked, ['blocked,blocked', '2', 'null']);
-  console.log('PASS Chrome runs artifact JS but blocks both local and external fetch via CSP');
+    return actual?.[1] === '4' && actual[0] !== 'starting' && actual;
+  }, 'Chrome did not report all four CSP connect-src violations');
+  assert.deepEqual(blocked, ['blocked,blocked,blocked,blocked', '4', 'null']);
+  console.log('PASS Chrome runs artifact JS but blocks local and external fetch, XHR and WebSocket via CSP');
 
   assert.deepEqual(await command('mobile', 'off'), { enabled: false, url: null, owner: null, error: null });
   await assert.rejects(() => request('api/state'), /fetch failed/);
@@ -414,15 +574,16 @@ Promise.all(['/api/state', 'https://example.com'].map(url => fetch(url).then(() 
   await stop(appProc);
   rmSync(path.join(home, 'endpoint'), { force: true });
   await launchElectron();
-  const restart = await eventually(async () => {
-    const current = await command('mobile');
-    return current.enabled && current;
-  }, 'Electron did not restore mobile access');
+  const first = (await command('show', path.join(scene, 'table.csv'))).items[0];
+  const restart = await command('mobile');
+  assert.equal(restart.enabled, true);
+  assert.ok(first.mobile_url === new URL(`i/${first.id}`, restart.url).href, 'first show waits for startup restore');
   assert.ok(new URL(restart.url).pathname === base.pathname, 'the secret survives app restart');
   const restartedSession = await (await fetch(new URL('api/session', restart.url), { headers, signal: AbortSignal.timeout(5000) })).json();
   assert.ok(restartedSession.token && restartedSession.token !== session.token, 'app restart rotates the write token');
   await command('mobile', 'off');
   console.log('PASS off closes HTTP; restart restores mobile, retains the secret and rotates the write token');
+  await testPhoneScreen(cdp);
   await testServeOwnership();
 } catch (e) {
   if (appLog) console.error(appLog.slice(-2000));

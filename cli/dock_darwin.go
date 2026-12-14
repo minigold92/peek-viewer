@@ -114,7 +114,7 @@ func moveWindow(m windowMove) bool {
 	return err == nil && w <= m.Width+40
 }
 
-func dockLocal(home string, args map[string]any, timeout time.Duration) (json.RawMessage, *cliError) {
+func (c *ipcClient) dockLocal(args map[string]any, timeout time.Duration) (json.RawMessage, *cliError) {
 	args["exec"] = true
 	if args["off"] != true {
 		app, _ := args["app"].(string)
@@ -125,7 +125,7 @@ func dockLocal(home string, args map[string]any, timeout time.Duration) (json.Ra
 			args["target"] = f
 		}
 	}
-	result, e := exchange(home, "dock", args, timeout)
+	result, e := c.exchange("dock", args, timeout)
 	if e != nil {
 		return nil, e
 	}
@@ -147,7 +147,7 @@ func dockLocal(home string, args map[string]any, timeout time.Duration) (json.Ra
 		}
 		return json.RawMessage(fmt.Sprintf(`{"docked":false,"restored":%t}`, err == nil)), nil
 	case r.Move != nil:
-		return exchange(home, "dock-commit", map[string]bool{"resized": moveWindow(*r.Move)}, timeout)
+		return c.exchange("dock-commit", map[string]bool{"resized": moveWindow(*r.Move)}, timeout)
 	}
 	return result, nil
 }

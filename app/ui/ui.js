@@ -474,6 +474,7 @@ function renderFoot() {
   if (setup?.cli && !setup.cli.ok) msgs.push(`CLI 설치 실패: ${setup.cli.message}`);
   else if (setup?.cli?.message) msgs.push(setup.cli.message);
   if (setup?.skill && !setup.skill.ok) msgs.push(`스킬 설치 실패: ${setup.skill.message}`);
+  else if (setup?.skill?.message) msgs.push(setup.skill.message);
   $('setup-msg').hidden = msgs.length === 0;
   setHtml($('setup-msg'), msgs.map(esc).join('<br>') + (msgs.length ? ' <button id="btn-setup">다시 설치</button>' : ''));
   // the rail has no room for the message, so the install button appears there with it as the tooltip

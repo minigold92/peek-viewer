@@ -397,7 +397,7 @@ function bindList() {
 // ---------- item screen ----------
 
 let route = { name: 'list' };
-let cur = null; // the open item: { id, viewRev (null = latest), shown: what the stage was built for, readSent }
+let cur = null; // viewRev = selection (null follows latest), shown = requested stage, loadedRev = visible frame
 const drafts = new Map(); // note text per item, so leaving an item neither loses nor misdirects it
 let sending = false;
 let cleanupTimer = 0;
@@ -439,30 +439,34 @@ function mountFrame(it, rev) {
   });
   const done = () => {
     clearTimeout(timer);
+    if (!frame.isConnected) return; // a newer revision or navigation superseded this load
     frame.classList.remove('pending');
-    if (old?.isConnected) old.remove();
-    if (frame.isConnected) $('progress').hidden = true;
+    old?.remove();
+    cur.loadedRev = rev;
+    syncSend();
+    $('progress').hidden = true;
   };
   const timer = setTimeout(done, 20000);
-  frame.addEventListener('load', done);
+  frame.addEventListener('load', done, { once: true });
   $('progress').hidden = false;
-  frame.src = at(`v/${encodeURIComponent(it.id)}${rev ? `?rev=${rev}` : ''}`).href;
+  frame.src = at(`v/${encodeURIComponent(it.id)}?rev=${rev}`).href;
   stage.append(frame);
 }
 
 /** Build the stage for what the person asked for. Returns nothing; cur.shown remembers what it was built for. */
 function mountStage(it) {
-  const rev = cur.viewRev;
+  const rev = cur.viewRev ?? it.revision;
   if (isWebUrl(it)) {
+    cur.loadedRev = rev;
     stageMessage('monitor', '데스크톱에서만 열 수 있습니다', 'URL 항목은 폰에서 열지 않습니다. Mac의 peek에서 열어 주세요.', it.url ? h('p', { class: 'detail' }, it.url) : null);
   } else if (it.kind === 'pdf') {
-    // The server answers v/<id> with a redirect to the right /a/… address, so no /a path is built here.
+    cur.loadedRev = rev;
     stageMessage('doc', 'PDF 문서', 'PDF는 브라우저의 PDF 보기로 새 탭에 엽니다.',
-      h('a', { class: 'primary', href: at(`v/${encodeURIComponent(it.id)}${rev ? `?rev=${rev}` : ''}`).href, target: '_blank', rel: 'noopener noreferrer' }, 'PDF 열기'));
+      h('a', { class: 'primary', href: at(`v/${encodeURIComponent(it.id)}?rev=${rev}`).href, target: '_blank', rel: 'noopener noreferrer' }, 'PDF 열기'));
   } else {
     mountFrame(it, rev);
   }
-  cur.shown = { kind: it.kind, rev, live: it.revision };
+  cur.shown = { kind: it.kind, rev: cur.viewRev, live: it.revision };
 }
 
 function syncStage(it) {
@@ -539,6 +543,7 @@ function itemMissing(loaded) {
   if (loaded) {
     stageMessage('doc', '항목을 찾을 수 없습니다', '목록에서 지워졌거나 주소가 잘못되었습니다.', h('button', { class: 'primary', type: 'button', 'data-act': 'to-list' }, '목록으로'));
     cur.shown = null;
+    cur.loadedRev = null;
   } else {
     stageClear();
   }
@@ -589,7 +594,7 @@ function setNoteErr(msg) {
 }
 
 function syncSend() {
-  $('send').disabled = noteEl().value.trim().length === 0 || sending;
+  $('send').disabled = !cur?.loadedRev || sending || !noteEl().value.trim();
 }
 
 function noteFailure(e) {
@@ -603,17 +608,17 @@ function noteFailure(e) {
 
 async function sendNote() {
   const it = cur && itemsOf()[cur.id];
-  const text = noteEl().value.trim();
-  if (!it || !text || sending) return;
+  const revision = cur?.loadedRev;
+  const draft = noteEl().value;
+  const text = draft.trim();
+  if (!it || !revision || !text || sending) return;
   sending = true;
   syncSend();
   try {
-    const body = { id: it.id, text };
-    if (cur.viewRev != null && cur.viewRev !== it.revision) body.revision = cur.viewRev; // the version the person is looking at
-    const note = await post('api/note', body);
+    const note = await post('api/note', { id: it.id, text, revision });
     addNote(note);
-    drafts.delete(it.id);
-    if (cur?.id === it.id) { // the person may have gone to another item meanwhile; its field is not ours to clear
+    if (drafts.get(it.id) === draft) drafts.delete(it.id);
+    if (cur?.id === it.id && noteEl().value === draft) {
       noteEl().value = '';
       autoGrow();
       setNoteErr('');
@@ -721,7 +726,7 @@ function enterItem(id) {
   clearTimeout(cleanupTimer);
   if (cur?.id === id) return;
   if (cur) drafts.set(cur.id, noteEl().value);
-  cur = { id, viewRev: null, shown: null, readSent: false, reading: false };
+  cur = { id, viewRev: null, shown: null, loadedRev: null, readSent: false, reading: false };
   stageClear();
   closeSheet();
   noteEl().value = drafts.get(id) ?? '';
@@ -854,7 +859,10 @@ function refreshState() {
         again = false;
         let text;
         try {
-          const res = await fetchTimeout(at('api/state'));
+          // Every SSE open fetches state. A restarted app needs this ID even when the JSON is unchanged.
+          const url = at('api/state');
+          if (route.name === 'item' && cur?.shown) url.searchParams.set('view', cur.id);
+          const res = await fetchTimeout(url);
           if (!res.ok) throw await failure(res);
           syncClock(res);
           text = await res.text();

@@ -2,6 +2,7 @@ import { BrowserWindow, Menu, app, clipboard, dialog, globalShortcut, ipcMain, n
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { DIFF_KINDS, SCHEME, protectHome } from './src/artifact.js';
 import { endpointFor, ensureToken, peekHome, startIpcServer } from './src/ipc-server.js';
@@ -10,6 +11,7 @@ import { Mobile } from './src/mobile.js';
 import { Previews } from './src/preview.js';
 import { appLaunchPath, runSetup } from './src/setup.js';
 import { PeekError, Store, normaliseSession } from './src/store.js';
+import { startUpdates } from './src/update.js';
 import { Watcher, isInside } from './src/watcher.js';
 
 const appDir = path.dirname(fileURLToPath(import.meta.url));
@@ -23,11 +25,11 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const home = peekHome(app);
-protectHome(home);
 const stdinDir = path.join(home, 'stdin');
 const endpointFile = path.join(home, 'endpoint');
 let endpoint = null;
 fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+protectHome(home);
 app.setPath('userData', home);
 app.setPath('sessionData', path.join(home, 'session'));
 
@@ -39,6 +41,7 @@ let mruActive = false;
 let dockActive = false;
 let docker = null;
 let setupReport = null;
+let updateMenu;
 const store = new Store(home);
 const mobile = new Mobile({ store, version: VERSION, listState, testOwner: app.isPackaged ? null : process.env.PEEK_MOBILE_TEST_OWNER });
 let mobileQueue = null;
@@ -380,6 +383,8 @@ async function show(args) {
   } else {
     store.changed();
   }
+  // The CLI may have launched us and sent show before phone access was restored.
+  if (store.settings.mobile && !mobile.status().enabled) await Promise.race([mobile.ready, sleep(3000)]);
   return {
     cursor,
     items: results.map((r) => {
@@ -649,15 +654,30 @@ function openPaths(paths, pane = null) {
 const command = (name) => () => win?.webContents.send('command', { name });
 
 function buildMenu() {
+  const appItems = [
+    ...updateMenu(),
+    { type: 'separator' },
+    { label: 'CLI·스킬 설치', click: doSetup },
+    {
+      label: '오픈 소스 라이선스',
+      click: async () => {
+        const error = await shell.openPath(path.join(app.isPackaged ? process.resourcesPath : appDir, 'vendor', 'THIRD_PARTY_NOTICES.txt'));
+        if (error) dialog.showErrorBox('Open source licenses', error);
+      },
+    },
+  ];
   const template = [
-    ...(isMac ? [{ role: 'appMenu', submenu: [{ role: 'about' }, { type: 'separator' }, { label: 'CLI·스킬 설치', click: doSetup }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] }] : []),
+    ...(isMac ? [{ role: 'appMenu', submenu: [
+      { role: 'about' }, { type: 'separator' }, ...appItems, { type: 'separator' },
+      { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
+    ] }] : []),
     {
       label: '파일',
       submenu: [
         { label: '열기…', accelerator: 'CommandOrControl+O', click: openDialog },
         { label: '빠른 전환…', accelerator: 'CommandOrControl+K', click: command('palette') },
         { label: '목록 검색', accelerator: 'CommandOrControl+F', click: command('find') },
-        ...(isMac ? [] : [{ label: 'CLI·스킬 설치', click: doSetup }]),
+        ...(isMac ? [] : [{ type: 'separator' }, ...appItems]),
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' },
       ],
@@ -699,7 +719,7 @@ async function openDialog() {
 }
 
 async function doSetup() {
-  setupReport = await runSetup(app);
+  setupReport = await runSetup(app, store.settings);
   if (setupReport.cli?.ok && setupReport.skill?.ok) store.settings.setupVersion = VERSION;
   store.changed();
   return setupReport;
@@ -798,7 +818,7 @@ function wireUi() {
   });
   on('open-external', (id) => {
     const i = itemOrFail(id);
-    return i.url ? shell.openExternal(i.url) : shell.openPath(i.path);
+    return i.url ? previews.openExternal(i.url) : shell.openPath(i.path);
   });
   on('reveal', (id) => {
     const i = itemOrFail(id);
@@ -908,7 +928,7 @@ function itemMenu(id, paneName = null) {
       });
     }
   } else {
-    t.push({ label: '브라우저에서 열기', click: () => shell.openExternal(item.url) });
+    t.push({ label: '브라우저에서 열기', click: () => previews.openExternal(item.url) });
     t.push({ label: '주소 복사', click: () => clipboard.writeText(item.url) });
   }
   const kept = item.revisions.filter((r) => r.rev !== item.revision && r.file).reverse();
@@ -1018,11 +1038,15 @@ if (!app.requestSingleInstanceLock()) {
     if (['light', 'dark'].includes(process.env.PEEK_THEME)) nativeTheme.themeSource = process.env.PEEK_THEME;
     createWindow();
     wireUi();
+    updateMenu = startUpdates(store, win, buildMenu);
     buildMenu();
 
+    if (store.settings.mobile && !quitting) {
+      mobile.ready = setMobile('on').catch((e) => dialog.showErrorBox('peek · 폰에서 보기', e.message));
+    }
     endpoint = endpointFor(home);
     try {
-      await startIpcServer({ endpoint, token, handlers });
+      await startIpcServer({ endpoint, token, handlers, version: VERSION });
       fs.writeFileSync(endpointFile, `${endpoint}\n`, { mode: 0o600 });
     } catch (e) {
       dialog.showErrorBox('peek', `CLI 연결 통로를 열지 못했습니다: ${e.message}`);
@@ -1034,7 +1058,6 @@ if (!app.requestSingleInstanceLock()) {
     nativeTheme.on('updated', pushState);
     setInterval(pushState, 30000); // "live" dots and relative times age out
     restoreView();
-    if (store.settings.mobile && !quitting) setMobile('on').catch((e) => dialog.showErrorBox('peek · 폰에서 보기', e.message));
   });
 
   app.on('activate', () => revealWindow(true));

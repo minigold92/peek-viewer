@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,32 +62,78 @@ async function installCliWindows(src) {
   return { ok: true, path: dest, message: null };
 }
 
-function installSkill(src) {
-  const home = os.homedir();
-  const shared = path.join(home, '.agents', 'skills', 'peek');
-  fs.mkdirSync(shared, { recursive: true });
-  fs.copyFileSync(src, path.join(shared, 'SKILL.md'));
-  const paths = [shared];
-  const claude = path.join(home, '.claude', 'skills');
-  if (fs.existsSync(claude)) {
-    const link = path.join(claude, 'peek');
-    if (!fs.existsSync(link)) {
-      if (process.platform === 'win32') {
-        fs.mkdirSync(link, { recursive: true });
-        fs.copyFileSync(src, path.join(link, 'SKILL.md'));
-      } else {
-        fs.symlinkSync(path.relative(claude, shared), link);
-      }
-    } else if (process.platform === 'win32' && fs.existsSync(path.join(link, 'SKILL.md'))) {
-      fs.copyFileSync(src, path.join(link, 'SKILL.md'));
+const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const kept = { ok: true, kept: true, message: '수정된 SKILL.md는 덮어쓰지 않았습니다' };
+const inspect = (file) => fs.lstatSync(file, { throwIfNoEntry: false });
+
+// Never follow an agent's symlink (including a link in one of the parent directories).
+function skillFolder(home, agent, create) {
+  let dir = home;
+  for (const part of [agent, 'skills']) {
+    dir = path.join(dir, part);
+    const st = inspect(dir);
+    if (st && !st.isDirectory()) return null;
+    if (!st) {
+      if (!create) return undefined;
+      fs.mkdirSync(dir);
     }
-    paths.push(link);
+  }
+  return dir;
+}
+
+export function installSkill(src, settings, home) {
+  home = fs.realpathSync(home);
+  const shared = skillFolder(home, '.agents', true);
+  if (!shared) return kept;
+  const content = fs.readFileSync(src);
+  const bundled = hash(content);
+  const paths = [];
+  const install = (dir, key) => {
+    const folder = inspect(dir);
+    if (folder && !folder.isDirectory()) return false;
+    if (!folder) fs.mkdirSync(dir);
+    const dest = path.join(dir, 'SKILL.md');
+    const st = inspect(dest);
+    if (st && !st.isFile()) return false;
+    const current = st && hash(fs.readFileSync(dest));
+    if (current !== bundled) {
+      if (st && current !== settings[key]) return false;
+      const tmp = path.join(dir, `.peek-${randomUUID()}.tmp`);
+      fs.writeFileSync(tmp, content, { flag: 'wx', mode: 0o600 });
+      try {
+        // Do not replace a file created or edited while the temporary copy was being written.
+        const now = inspect(dest);
+        if (now?.dev !== st?.dev || now?.ino !== st?.ino || now?.ctimeMs !== st?.ctimeMs) return false;
+        fs.renameSync(tmp, dest);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+    }
+    settings[key] = bundled;
+    paths.push(dir);
+    return true;
+  };
+
+  const primary = path.join(shared, 'peek');
+  if (!install(primary, 'skillHash')) return kept;
+  const claude = skillFolder(home, '.claude', false);
+  if (claude === null) return kept;
+  if (claude) {
+    const link = path.join(claude, 'peek');
+    if (process.platform === 'win32') {
+      if (!install(link, 'claudeSkillHash')) return kept;
+    } else {
+      const st = inspect(link);
+      if (!st) fs.symlinkSync(path.relative(claude, primary), link);
+      else if (!st.isSymbolicLink() || path.resolve(claude, fs.readlinkSync(link)) !== primary) return kept;
+      paths.push(link);
+    }
   }
   return { ok: true, paths };
 }
 
 /** Put the CLI on PATH and the agent skill in the shared skill folders. */
-export async function runSetup(app) {
+export async function runSetup(app, settings) {
   const report = { cli: null, skill: null };
   const cli = bundledCli(app);
   if (process.platform === 'darwin' && /^\/Volumes\/|\/AppTranslocation\//.test(process.execPath)) {
@@ -102,7 +149,7 @@ export async function runSetup(app) {
     report.cli = { ok: false, message: String(e.message ?? e) };
   }
   try {
-    report.skill = installSkill(bundledSkill(app));
+    report.skill = installSkill(bundledSkill(app), settings, os.homedir());
   } catch (e) {
     report.skill = { ok: false, message: String(e.message ?? e) };
   }

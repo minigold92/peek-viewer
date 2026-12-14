@@ -25,6 +25,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { viewerAsset, viewerPage } from '../src/artifact.js';
+import { ARTIFACT, UI_CSP, artifactBase, artifactCsp } from '../src/mobile.js';
 import { mimeOf } from '../src/kinds.js';
 
 // ---------- options ----------
@@ -40,11 +41,6 @@ const SECRET = opt('secret', crypto.createHash('sha256').update('peek-mobile-dev
 const PREFIX = argv.includes('--no-prefix') ? '' : `/${SECRET}`;
 const UI_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const LIVE_MS = 2 * 60 * 1000;
-
-// Keep in sync with app/src/mobile.js (UI_CSP, artifactCsp, CDNS).
-const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-const CDNS = 'https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh https://cdn.skypack.dev https://cdn.tailwindcss.com https://fonts.googleapis.com https://fonts.gstatic.com https://d3js.org https://cdn.plot.ly';
-const artifactCsp = (self) => `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${self} ${CDNS} blob:; style-src 'unsafe-inline' ${self} ${CDNS}; img-src ${self} https: data: blob:; font-src ${self} ${CDNS} data:; media-src ${self} https: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
 
 // ---------- made-up artifacts ----------
 
@@ -436,8 +432,7 @@ function viewItem(req, res, item, rev) {
   const head = req.method === 'HEAD';
   if (!item.path) return htmlOut(res, '<!doctype html><meta charset="utf-8"><p>데스크톱에서만 볼 수 있습니다.</p>', head);
   if (rev && !item.revisions.some((r) => r.rev === rev && r.available)) throw new HttpError(404, 'revision is no longer kept');
-  const base = `${PREFIX}/a/${item.id}/${rev ? `r${rev}/` : ''}`;
-  const src = `${base}${encodePath(item.rel)}`;
+  const src = `${PREFIX}${artifactBase(item.id, rev)}${encodePath(item.rel)}`;
   if (item.kind === 'html' || item.kind === 'pdf') {
     res.writeHead(302, { location: src });
     return res.end();
@@ -578,7 +573,7 @@ async function handle(req, res) {
   if (route.startsWith('/api/')) return api(req, res, route);
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(404, 'not found');
   const origin = `http://${req.headers.host}`;
-  if (route.startsWith('/a/') || route.startsWith('/v/')) res.setHeader('content-security-policy', artifactCsp(origin));
+  if (route.startsWith('/a/') || route.startsWith('/r/') || route.startsWith('/v/')) res.setHeader('content-security-policy', artifactCsp(origin));
   if (ui && !route.startsWith('/ui/')) {
     // Like the real server: one page for / and /i/<id>, with its "ui/…" links made absolute.
     res.setHeader('content-security-policy', UI_CSP);
@@ -593,15 +588,12 @@ async function handle(req, res) {
     if (!file) throw new HttpError(404, 'not found');
     return sendBuffer(req, res, fs.readFileSync(file), mimeOf(file));
   }
-  const a = /^\/a\/([^/]+)\/(.*)$/s.exec(route);
+  const a = ARTIFACT.exec(route);
   if (a) {
-    const item = itemById(a[1]);
-    if (!item?.path) throw new HttpError(404, 'not found');
-    let rel = decodePath(a[2]);
-    const old = /^r([1-9]\d*)\/(.*)$/s.exec(rel);
-    if (old) rel = old[2];
-    if (rel !== item.rel) throw new HttpError(404, 'not found');
-    const rev = old ? Number(old[1]) : item.revision;
+    const [, version, id, raw] = a;
+    const item = itemById(id);
+    if (!item?.path || decodePath(raw) !== item.rel) throw new HttpError(404, 'not found');
+    const rev = version ? Number(version) : item.revision;
     if (!item.revisions.some((r) => r.rev === rev && r.available)) throw new HttpError(404, 'revision is no longer kept');
     const { type, body } = contentOf(item, rev);
     return sendBuffer(req, res, body, type);

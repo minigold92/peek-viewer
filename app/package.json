@@ -1,7 +1,7 @@
 {
   "name": "peek",
   "productName": "peek",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A side window for the files your coding agents make",
   "type": "module",
   "main": "main.js",
@@ -43,9 +43,14 @@
       "mobile/**",
       "!mobile/dev-server.mjs",
       "viewer/**",
-      "vendor/**"
+      "vendor/**",
+      "!vendor/THIRD_PARTY_NOTICES.txt"
     ],
     "extraResources": [
+      {
+        "from": "vendor/THIRD_PARTY_NOTICES.txt",
+        "to": "vendor/THIRD_PARTY_NOTICES.txt"
+      },
       {
         "from": "../skill/peek/SKILL.md",
         "to": "skill/SKILL.md"
@@ -108,7 +113,7 @@
   },
   "author": {
     "name": "minigold92",
-    "email": "minigold92@gmail.com"
+    "email": "35764681+minigold92@users.noreply.github.com"
   },
   "license": "MIT",
   "homepage": "https://github.com/minigold92/peek-viewer",

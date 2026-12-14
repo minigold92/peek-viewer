@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var version = "0.1.0"
+var version = "0.5.0"
 
 type streams struct {
 	in       io.Reader
@@ -127,6 +127,7 @@ func runNative(o options, s streams) int {
 	if err != nil {
 		return fail(internal(err))
 	}
+	client := ipcClient{home: home, stderr: s.err}
 	sessionFlag := o.flags["--session"]
 	timeout := 10 * time.Second
 	command := o.cmd
@@ -198,7 +199,7 @@ func runNative(o options, s streams) int {
 			r, _ := strconv.ParseFloat(v, 64)
 			a["ratio"] = r
 		}
-		result, e := dockLocal(home, a, 25*time.Second)
+		result, e := client.dockLocal(a, 25*time.Second)
 		if e != nil {
 			return fail(e)
 		}
@@ -213,7 +214,7 @@ func runNative(o options, s streams) int {
 	case "ping":
 		args = struct{}{}
 	}
-	result, e := exchange(home, command, args, timeout)
+	result, e := client.exchange(command, args, timeout)
 	if e != nil {
 		return fail(e)
 	}

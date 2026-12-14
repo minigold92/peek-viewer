@@ -245,6 +245,9 @@ check('setup message surfaces as a rail button', (await ev("!document.getElement
 await ev('window.__calls.length = 0');
 await click('#rail-setup');
 check('rail-setup -> setup', (await calls('setup')).length === 1);
+await ev("window.__S.setup = { skill: { ok: true, kept: true, message: '수정된 SKILL.md는 덮어쓰지 않았습니다' } }; window.__push()");
+await sleep(100);
+check('kept skill is explained, not reported as an install failure', await ev("!document.getElementById('rail-setup').hidden && document.getElementById('rail-setup').title.startsWith('수정된 SKILL.md는 덮어쓰지 않았습니다')"));
 
 // sidebar toggle in narrow remembers separately from wide
 await click('#btn-side');

@@ -1,11 +1,12 @@
-import { BrowserWindow, Menu, WebContentsView, clipboard, session, shell } from 'electron';
-import dns from 'node:dns/promises';
+import { BrowserWindow, Menu, WebContentsView, clipboard, dialog, session, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { SCHEME, entryUrl, makeArtifactHandler } from './artifact.js';
 
 export const PARTITION = 'peek-preview';
 const LOAD_TIMEOUT = 15000;
+const INPUT_WINDOW = 1500;
+const DNS_TTL = 3000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -17,15 +18,13 @@ function ipv4Private(ip) {
 
 /** Loopback, private, link-local and local-only names. */
 export function isPrivateHost(hostname) {
-  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const h = hostname.replace(/^\[|\]$|\.$/g, '').toLowerCase();
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
   if (net.isIPv4(h)) return ipv4Private(h);
   if (net.isIPv6(h)) {
-    if (h === '::1' || h === '::') return true;
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
-    if (mapped) return ipv4Private(mapped[1]);
-    if (/^::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(h)) return true; // mapped v4 in hex form
-    return /^f[cd]/.test(h) || /^fe[89ab]/.test(h);
+    const ip = new URL(`http://[${h}]/`).hostname.slice(1, -1);
+    // Also exclude IPv4-compatible and mapped addresses (including their hex spellings).
+    return ip.startsWith('::') || /^f[cd]/.test(ip) || /^fe[89ab]/.test(ip);
   }
   return false;
 }
@@ -33,7 +32,7 @@ export function isPrivateHost(hostname) {
 /** host:port with loopback aliases (localhost, 127.0.0.1, ::1) treated as one host. */
 function originKey(u) {
   const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  const host = h === 'localhost' || h === '::1' || /^127\./.test(h) ? 'loopback' : h;
+  const host = h === 'localhost' || h === '::1' || (net.isIPv4(h) && h.startsWith('127.')) ? 'loopback' : h;
   const port = u.port || (u.protocol === 'https:' || u.protocol === 'wss:' ? '443' : '80');
   return `${host}:${port}`;
 }
@@ -100,6 +99,7 @@ class Pane {
   async display(item, { rev = null, diff = null, collect = false } = {}) {
     const seq = ++this.loadSeq;
     this.shown = { item, rev, diff };
+    this.lastInput = 0;
     this.displayedAt = Date.now();
     this.displayedSig = item.sig ?? null;
     this.view.setBackgroundColor(!diff && (item.kind === 'html' || item.kind === 'url') ? '#ffffff' : '#00000000');
@@ -186,21 +186,28 @@ export class Previews {
     this.hidden = false;
     this.dnsCache = new Map();
     this.lastExternal = 0;
+    this.openingExternal = false;
     this.offscreen = new Map();
 
     const ses = session.fromPartition(PARTITION);
+    this.session = ses;
     // Only items on screen (and one being captured offscreen) are served, so an artifact's
     // scripts cannot pull in other artifacts' files.
     ses.protocol.handle(SCHEME, makeArtifactHandler((id) => this.servedItem(id), revFile));
-    ses.webRequest.onBeforeRequest(
-      { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*', 'file://*/*'] },
-      (details, cb) => {
-        this.blocked(details.url, details.webContentsId).then(
-          (cancel) => cb({ cancel }),
-          () => cb({ cancel: true }),
-        );
-      },
+    const filter = { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*', 'file://*/*'] };
+    const check = (url, id, cb) => this.blocked(url, id).then(
+      (cancel) => cb({ cancel }),
+      () => cb({ cancel: true }),
     );
+    ses.webRequest.onBeforeRequest(filter, (d, cb) => check(d.url, d.webContentsId, cb));
+    // onBeforeRedirect is observational only. Cancel at the response headers, before following it.
+    ses.webRequest.onHeadersReceived(filter, (d, cb) => {
+      if (![301, 302, 303, 307, 308].includes(d.statusCode)) return cb({});
+      const location = Object.entries(d.responseHeaders ?? {}).find(([key]) => key.toLowerCase() === 'location')?.[1];
+      if (!location) return cb({});
+      if (location.length !== 1 || !URL.canParse(location[0], d.url)) return cb({ cancel: true });
+      check(new URL(location[0], d.url).href, d.webContentsId, cb);
+    });
     const allowed = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock']);
     ses.setPermissionRequestHandler((_wc, perm, cb) => cb(allowed.has(perm)));
     ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
@@ -238,42 +245,59 @@ export class Previews {
     } catch {
       return true;
     }
-    if (u.protocol === 'file:') return true;
-    const local = isPrivateHost(u.hostname) || (!net.isIP(u.hostname.replace(/^\[|\]$/g, '')) && (await this.resolvesPrivate(u.hostname)));
+    if (!/^(https?|wss?):$/.test(u.protocol)) return true;
+    let local;
+    try {
+      local = await this.privateHost(u.hostname);
+    } catch {
+      return true; // never grant the explicitly opened origin exception on a DNS failure
+    }
     if (!local) return false;
-    const opened = this.paneOf(webContentsId)?.item?.url;
+    const opened = webContentsId && this.paneOf(webContentsId)?.item?.url;
     return !(opened && originKey(new URL(opened)) === originKey(u));
   }
 
-  /** Whether a DNS name points at a private address (cached for a minute). */
-  async resolvesPrivate(host) {
+  /** Use Chromium's preview-session resolver for both requests and browser handoffs. */
+  async privateHost(host) {
+    if (isPrivateHost(host)) return true;
+    if (net.isIP(host.replace(/^\[|\]$/g, ''))) return false;
     const hit = this.dnsCache.get(host);
     if (hit && hit.until > Date.now()) return hit.value;
-    let value = false;
-    try {
-      const addrs = await dns.lookup(host, { all: true, verbatim: true });
-      value = addrs.some((a) => isPrivateHost(a.address));
-    } catch {
-      value = false; // unresolvable: Chromium will fail the request itself
-    }
-    if (this.dnsCache.size > 500) this.dnsCache.clear();
-    this.dnsCache.set(host, { value, until: Date.now() + 60000 });
+    const { endpoints } = await this.session.resolveHost(host);
+    if (!endpoints.length || endpoints.some((e) => !net.isIP(e.address))) throw new Error('no resolved address');
+    const value = endpoints.some((e) => isPrivateHost(e.address));
+    if (this.dnsCache.size >= 500) this.dnsCache.clear();
+    this.dnsCache.set(host, { value, until: Date.now() + DNS_TTL });
     return value;
   }
 
-  /** Hand a link to the default browser: public addresses only, at most one every 1.5 s. */
-  openExternal(url) {
-    let u;
-    try {
-      u = new URL(url);
-    } catch {
-      return;
-    }
-    if (!/^https?:$/.test(u.protocol) || isPrivateHost(u.hostname)) return;
+  /** Only the trusted app UI can request a browser handoff without a preview pane. */
+  async openExternal(url, pane = null) {
+    if (!URL.canParse(url)) return;
+    const u = new URL(url);
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password) return;
     const now = Date.now();
-    if (now - this.lastExternal < 1500) return;
+    if (this.openingExternal || now - this.lastExternal < INPUT_WINDOW) return;
+    this.openingExternal = true;
     this.lastExternal = now;
-    shell.openExternal(u.href);
+    const shown = pane?.shown;
+    const gesture = !pane || now - pane.lastInput < INPUT_WINDOW;
+    try {
+      if (await this.blocked(u.href)) return;
+      if (pane && (!shown || pane.shown !== shown)) return;
+      if (!gesture) {
+        const { response } = await dialog.showMessageBox(this.win, {
+          type: 'question', message: '기본 브라우저에서 이 주소를 열까요?', detail: u.href,
+          buttons: ['취소', '열기'], defaultId: 0, cancelId: 0,
+        });
+        if (response !== 1 || pane.shown !== shown || await this.blocked(u.href)) return;
+      }
+      await shell.openExternal(u.href);
+    } catch (e) {
+      console.error('peek: opening external link failed', e);
+    } finally {
+      this.openingExternal = false;
+    }
   }
 
   sameArtifact(pane, url) {
@@ -288,11 +312,15 @@ export class Previews {
   wire(pane) {
     const wc = pane.wc;
     wc.setWebRTCIPHandlingPolicy('default_public_interface_only');
+    wc.on('input-event', (_e, input) => {
+      if (['mouseDown', 'keyDown', 'rawKeyDown'].includes(input.type)) pane.lastInput = Date.now();
+    });
+    wc.on('did-navigate', () => { pane.lastInput = 0; });
     wc.on('before-input-event', (e, input) => this.onKey(e, input, pane.name));
     wc.on('focus', () => this.onKey(null, { type: 'focus' }, pane.name));
     wc.setWindowOpenHandler(({ url }) => {
       if (this.sameArtifact(pane, url)) wc.loadURL(url);
-      else this.openExternal(url);
+      else this.openExternal(url, pane);
       return { action: 'deny' };
     });
     wc.on('will-navigate', (e) => {
@@ -310,7 +338,7 @@ export class Previews {
       if (pane.item?.url) return; // browsing a URL item behaves like a browser
       if (this.sameArtifact(pane, url)) return;
       e.preventDefault();
-      this.openExternal(url);
+      this.openExternal(url, pane);
     });
     wc.on('console-message', (...args) => {
       const d = args[0] && typeof args[0] === 'object' && 'message' in args[0] ? args[0] : { level: args[1], message: args[2], lineNumber: args[3], sourceId: args[4] };

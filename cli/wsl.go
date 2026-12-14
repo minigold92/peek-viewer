@@ -63,7 +63,7 @@ func wslArgs(o options, convert func(string) (string, *cliError)) ([]string, *cl
 				return nil, e
 			}
 			argv = append(argv, flag+"="+value)
-		case "--session", "--title", "--name", "--after", "--timeout":
+		case "--session", "--title", "--name", "--after", "--timeout", "--app", "--side", "--ratio":
 			argv = append(argv, flag+"="+value)
 		default:
 			argv = append(argv, flag)

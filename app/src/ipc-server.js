@@ -44,7 +44,7 @@ export function ensureToken(home) {
  * One JSON request line per connection, one JSON response line, then close.
  * handlers[cmd](args, { signal }) returns the result or throws an Error with .code.
  */
-export function startIpcServer({ endpoint, token, handlers }) {
+export function startIpcServer({ endpoint, token, handlers, version }) {
   const expected = Buffer.from(token);
   const tokenOk = (t) => {
     if (typeof t !== 'string') return false;
@@ -71,7 +71,7 @@ export function startIpcServer({ endpoint, token, handlers }) {
     });
     sock.on('close', () => abort.abort());
     const send = (obj) => {
-      if (!sock.destroyed) sock.end(`${JSON.stringify(obj)}\n`);
+      if (!sock.destroyed) sock.end(`${JSON.stringify({ ...obj, app_version: version })}\n`);
     };
     sock.on('data', async (chunk) => {
       if (started) return;
