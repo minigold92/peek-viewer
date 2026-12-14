@@ -247,7 +247,7 @@ export class Store extends EventEmitter {
       if (found.size <= MAX_SNAPSHOT) {
         copy = this.snapshotPath(item, item.revision);
         fs.mkdirSync(path.dirname(copy), { recursive: true, mode: 0o700 });
-        if (fs.realpathSync(path.dirname(copy)) !== path.dirname(copy)) throw new Error('invalid revision folder');
+        if (fs.realpathSync.native(path.dirname(copy)) !== path.dirname(copy)) throw new Error('invalid revision folder');
         snapshot(found, copy);
       }
     } catch (e) {
@@ -275,7 +275,7 @@ export class Store extends EventEmitter {
   snapshotPath(item, rev) {
     if (!/^[a-f0-9]+$/.test(item.id) || !Number.isSafeInteger(rev) || rev < 1) throw new Error('invalid revision');
     const ext = extOf(item.path);
-    return path.join(fs.realpathSync(this.home), 'revisions', item.id, `${rev}${ext ? `.${ext}` : ''}`);
+    return path.join(fs.realpathSync.native(this.home), 'revisions', item.id, `${rev}${ext ? `.${ext}` : ''}`);
   }
 
   revisionFile(item, rev) {
@@ -283,7 +283,7 @@ export class Store extends EventEmitter {
     if (!r?.file) return null;
     try {
       const file = this.snapshotPath(item, rev);
-      if (fs.realpathSync(file) !== file || (r.file !== file && fs.realpathSync(r.file) !== file)) return null;
+      if (fs.realpathSync.native(file) !== file || (r.file !== file && fs.realpathSync.native(r.file) !== file)) return null;
       const stat = fs.lstatSync(file);
       return stat.isFile() ? { file, stat, size: stat.size } : null;
     } catch {

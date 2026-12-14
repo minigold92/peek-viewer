@@ -38,7 +38,7 @@ class HttpError extends Error {
 // peek's own folder (token, state, kept revisions). Only its stdin/ and remote/ inputs are artifacts.
 let protectedHome = null;
 export function protectHome(home) {
-  protectedHome = fs.realpathSync(home);
+  protectedHome = fs.realpathSync.native(home);
 }
 const within = (root, p) => {
   const rel = path.relative(root, p);
@@ -72,7 +72,7 @@ function checkPath(item, segments, root, file) {
 /** Called when a file is opened by name: remember what it points to now. */
 export function pinEntry(item) {
   try {
-    item.realEntry = fs.realpathSync(item.path);
+    item.realEntry = fs.realpathSync.native(item.path);
   } catch {
     delete item.realEntry;
   }
@@ -80,8 +80,8 @@ export function pinEntry(item) {
 
 // The store records changes synchronously. Pin the root, not the entry: editors replace files on save.
 export function entryFile(item) {
-  const root = fs.realpathSync(item.root);
-  const file = fs.realpathSync(item.path);
+  const root = fs.realpathSync.native(item.root);
+  const file = fs.realpathSync.native(item.path);
   checkPath(item, relOf(item).split(/[\\/]/), root, file);
   const stat = fs.lstatSync(file);
   if (!stat.isFile()) throw new HttpError(404, 'not a file');
@@ -128,7 +128,7 @@ function checkOpened(expected, actual, real) {
 export function openCheckedSync(found) {
   const fd = fs.openSync(found.file, READ_FLAGS);
   try {
-    checkOpened(found, fs.fstatSync(fd), fs.realpathSync(found.file));
+    checkOpened(found, fs.fstatSync(fd), fs.realpathSync.native(found.file));
     return fd;
   } catch (e) {
     fs.closeSync(fd);

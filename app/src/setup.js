@@ -87,7 +87,7 @@ function skillFolder(home, agent, create) {
 }
 
 export function installSkill(src, settings, home) {
-  home = fs.realpathSync(home);
+  home = fs.realpathSync.native(home);
   const shared = skillFolder(home, '.agents', true);
   if (!shared) return kept;
   const content = fs.readFileSync(src);
