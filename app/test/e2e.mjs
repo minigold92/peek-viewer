@@ -177,6 +177,11 @@ try {
   fs.writeFileSync(src, 'next upgrade');
   const custom = installSkill(src, settings, skillHome);
   check('a customized skill is kept', custom.ok && custom.kept && fs.readFileSync(dest, 'utf8') === 'custom');
+  // 0.4.0 recorded no hash; the SKILL.md it shipped is still peek's to replace.
+  fs.copyFileSync(path.join(appDir, 'test', 'fixtures', 'skill-0.4.0.md'), dest);
+  const fresh = {};
+  const upgraded = installSkill(src, fresh, skillHome);
+  check('the skill installed by 0.4.0 receives the upgrade', !upgraded.kept && fs.readFileSync(dest, 'utf8') === 'next upgrade');
   if (links.length) {
     fs.unlinkSync(dest);
     const other = path.join(tmp, 'elsewhere.md');

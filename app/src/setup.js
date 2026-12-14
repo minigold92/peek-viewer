@@ -63,6 +63,11 @@ async function installCliWindows(src) {
 }
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+// SKILL.md as shipped by releases that did not record what they installed (0.3.0, 0.4.0): still ours to replace.
+const SHIPPED = new Set([
+  'c5a44c3cd6c9c16e0f684bd3051557ae5e3d40bf8f6c7e3e16b7fe29052ce600',
+  '900f38fb2905345e39b89c1253ebf1cd84dd26e387734c53e9c6a5317ab5bf92',
+]);
 const kept = { ok: true, kept: true, message: '수정된 SKILL.md는 덮어쓰지 않았습니다' };
 const inspect = (file) => fs.lstatSync(file, { throwIfNoEntry: false });
 
@@ -97,7 +102,7 @@ export function installSkill(src, settings, home) {
     if (st && !st.isFile()) return false;
     const current = st && hash(fs.readFileSync(dest));
     if (current !== bundled) {
-      if (st && current !== settings[key]) return false;
+      if (st && current !== settings[key] && !SHIPPED.has(current)) return false;
       const tmp = path.join(dir, `.peek-${randomUUID()}.tmp`);
       fs.writeFileSync(tmp, content, { flag: 'wx', mode: 0o600 });
       try {
