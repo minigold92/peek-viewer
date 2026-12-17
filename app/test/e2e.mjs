@@ -106,7 +106,7 @@ fs.writeFileSync(path.join(tmp, 'dot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgA
 
 // ---------- app ----------
 const env = { ...process.env, PEEK_HOME: home, PEEK_WRITE_APP_PATH: '1', PEEK_UPDATE_URL: `http://127.0.0.1:${port}/latest` };
-for (const k of ['OMPCODE', 'PI_SESSION_ID', 'CLAUDECODE', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'HC_TERMINAL_ID', 'PEEK_AGENT', 'PEEK_SESSION']) delete env[k];
+for (const k of ['OMPCODE', 'PI_SESSION_ID', 'PI_SESSION_FILE', 'CLAUDECODE', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_HOME', 'HC_TERMINAL_ID', 'PEEK_AGENT', 'PEEK_SESSION']) delete env[k];
 const cdpPort = 9400 + Math.floor(Math.random() * 400);
 const appProc = spawn(electron, ['.', `--remote-debugging-port=${cdpPort}`], { cwd: appDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let appLog = '';
@@ -299,6 +299,24 @@ try {
     check('windows: undock gives its size back', off.out?.restored === true, off.out ?? off.err);
     np.kill();
   }
+
+  // an omp session is listed under the title omp keeps for it, and the title follows a rename
+  const titleFile = path.join(tmp, 'omp-session.jsonl');
+  const ompEnv = { ...env, OMPCODE: '1', PI_SESSION_ID: 'e2e-title', PI_SESSION_FILE: titleFile };
+  fs.writeFileSync(path.join(tmp, 'titled.md'), '# titled\n');
+  const titleOf = async (title) => {
+    fs.writeFileSync(titleFile, JSON.stringify({ type: 'title', v: 1, title }) + '\n' + JSON.stringify({ type: 'session', id: 'e2e-title' }) + '\n');
+    await promisify(execFile)(cli, ['show', 'titled.md', '--json'], { env: ompEnv, cwd: tmp });
+    const listed = JSON.parse((await promisify(execFile)(cli, ['list', '--json'], { env: ompEnv, cwd: tmp })).stdout);
+    return listed.items.find((i) => i.title === 'titled.md')?.sessionTitle;
+  };
+  const first = await titleOf('🧪 E2E: Check session titles');
+  const renamed = await titleOf('🧪 E2E: Renamed while working');
+  check('omp session title shows in the list and follows a rename', first === '🧪 E2E: Check session titles' && renamed === '🧪 E2E: Renamed while working', { first, renamed });
+  const ui3 = await cdp((u) => u.startsWith('file:') && u.includes('index.html'));
+  const head = await ui3.eval("peek.invoke('state').then((s) => s.sessions.find((x) => x.id === 'omp:e2e-title')?.title)");
+  ui3.close();
+  check('the window gets the title for the group header', head === '🧪 E2E: Renamed while working', head);
 
   const missing = await peek(['show', path.join(tmp, 'nope.md'), '--json']);
   check('missing file exits 4', missing.code === 4, missing);

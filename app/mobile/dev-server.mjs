@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { viewerAsset, viewerPage } from '../src/artifact.js';
 import { ARTIFACT, UI_CSP, artifactBase, artifactCsp } from '../src/mobile.js';
 import { mimeOf } from '../src/kinds.js';
+import { sessionTitle } from '../src/store.js';
 
 // ---------- options ----------
 
@@ -249,9 +250,9 @@ function build() {
   const t = Date.now();
   const iso = (ago) => new Date(t - ago).toISOString();
   const sessions = new Map([
-    ['omp', { id: 'omp:3f9c1e0a', name: 'omp · launch-notes · website / 2', kind: 'omp', label: 'omp', project: 'launch-notes', place: 'website / 2', cwd: '/Users/dev/work/launch-notes', lastActive: iso(40e3) }],
+    ['omp', { id: 'omp:3f9c1e0a', name: 'omp · launch-notes · website / 2', title: '📝 NOTES: Write the 0.5 release notes', kind: 'omp', label: 'omp', project: 'launch-notes', place: 'website / 2', cwd: '/Users/dev/work/launch-notes', lastActive: iso(40e3) }],
     ['claude', { id: 'claude:9a2b7c41', name: 'Claude Code · api-design', kind: 'claude', label: 'Claude Code', project: 'api-design', place: null, cwd: '/Users/dev/work/api-design', lastActive: iso(6 * MIN) }],
-    ['codex', { id: 'codex:c71d5e92', name: 'Codex · acme-dashboard · dev / 1', kind: 'codex', label: 'Codex', project: 'acme-dashboard', place: 'dev / 1', cwd: '/Users/dev/work/acme-dashboard', lastActive: iso(3 * HOUR) }],
+    ['codex', { id: 'codex:c71d5e92', name: 'Codex · acme-dashboard · dev / 1', title: 'Build the Q4 revenue dashboard', kind: 'codex', label: 'Codex', project: 'acme-dashboard', place: 'dev / 1', cwd: '/Users/dev/work/acme-dashboard', lastActive: iso(3 * HOUR) }],
   ]);
   // newest first, like the app's list; revs are ages of each revision, oldest first
   const spec = [
@@ -323,7 +324,7 @@ function stateJSON() {
   const sessions = [...bySession.entries()].map(([id, itemIds]) => {
     const s = [...data.sessions.values()].find((x) => x.id === id);
     return {
-      id, name: s.name, kind: s.kind, label: s.label, project: s.project, place: s.place, cwd: s.cwd, lastActive: s.lastActive,
+      id, name: s.name, title: sessionTitle(s), kind: s.kind, label: s.label, project: s.project, place: s.place, cwd: s.cwd, lastActive: s.lastActive,
       live: t - Date.parse(s.lastActive) < LIVE_MS, waiting: itemIds.some((x) => items[x].waiting), itemIds,
     };
   });

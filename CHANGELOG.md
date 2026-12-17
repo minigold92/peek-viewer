@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.1
+
+### Changed
+
+- **Groups in the list are headed by what the session is doing, not just "omp".** peek reads the title the agent
+  keeps for its session: omp's session title, Codex's thread name. Claude Code has none to read, so a Herdr tab
+  you named is used, else the project folder. The agent, folder and Herdr place move to the small line underneath,
+  and a long title gets two lines. `--session "name"` still wins.
+- The same title shows in the address bar, pane headers, ⌘K, ⌃Tab and on the phone. In the narrow rail the
+  caption under each avatar is the title's tag (`🖼️ PREV: …` → `PREV`).
+- `peek list --json` includes `sessionTitle`.
+
+Existing groups pick up their title the next time that agent calls `peek`.
+
 ## 0.5.0 — first public release
 
 ### Changed

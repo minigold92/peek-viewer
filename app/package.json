@@ -1,7 +1,7 @@
 {
   "name": "peek",
   "productName": "peek",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "A side window for the files your coding agents make",
   "type": "module",
   "main": "main.js",

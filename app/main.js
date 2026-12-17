@@ -10,7 +10,7 @@ import { Docker } from './src/dock.js';
 import { Mobile } from './src/mobile.js';
 import { Previews } from './src/preview.js';
 import { appLaunchPath, runSetup } from './src/setup.js';
-import { PeekError, Store, normaliseSession } from './src/store.js';
+import { PeekError, Store, normaliseSession, sessionTitle } from './src/store.js';
 import { startUpdates } from './src/update.js';
 import { Watcher, isInside } from './src/watcher.js';
 
@@ -103,6 +103,7 @@ function listState() {
     return {
       id,
       name: s.name,
+      title: sessionTitle(s),
       kind: s.kind,
       label: s.label,
       project: s.project,
@@ -445,7 +446,7 @@ const handlers = {
         const s = store.sessions.get(i.session);
         return {
           id: i.id, path: i.path, url: i.url, kind: i.kind, title: i.title, session: i.session,
-          sessionName: s?.name ?? null, agent: s?.label ?? null, added: i.added, updated: i.updated,
+          sessionName: s?.name ?? null, sessionTitle: s ? sessionTitle(s) : null, agent: s?.label ?? null, added: i.added, updated: i.updated,
           revision: i.revision, pinned: i.pinned, unread: i.unread, shown: isShown(i),
         };
       }),

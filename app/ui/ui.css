@@ -136,7 +136,8 @@ body.side-off #side { display: none; }
 .g-head:hover { background: var(--hover); }
 .g-ic { width: 22px; height: 22px; display: grid; place-items: center; color: var(--accent); flex: none; }
 .g-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
-.g-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the session's title is what tells groups apart, so it gets two lines before it is cut */
+.g-name { font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .g-sub { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-count { font-size: 10.5px; color: var(--dim); min-width: 16px; text-align: center; }
 .g-count.has-unread { color: #fff; background: var(--accent); border-radius: 8px; padding: 0 5px; }
@@ -226,6 +227,7 @@ body.narrow .from { flex-shrink: 0; } /* the title gives way first, so the sende
 .pane.focused .pane-head { background: var(--sel); }
 .pane-head .badge { font-size: 8.5px; min-width: 28px; padding: 1px 4px; }
 .ph-title { min-width: 0; flex: 0 1 auto; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-label { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .ph-empty { color: var(--dim); }
 .ph-rev { flex: none; font-size: 10.5px; color: var(--dim); }
 .ph-rev.old { color: var(--warn); background: var(--warn-bg); border-radius: 4px; padding: 0 5px; font-weight: 600; }

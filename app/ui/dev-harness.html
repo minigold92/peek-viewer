@@ -129,8 +129,9 @@
     const calls = [];
     const empty = new URLSearchParams(location.hash.slice(1)).has('empty') || location.hash === '#empty';
 
-    const sess = (id, kind, label, project, place, min, live, waiting, itemIds, cwd) => ({
-      id, name: [label, project, place].filter(Boolean).join(' · '), kind, label, project, place, cwd: cwd || null,
+    // `title` is what the app sends after sessionTitle(): the agent's own title, else the project
+    const sess = (id, kind, label, project, place, min, live, waiting, itemIds, cwd, title) => ({
+      id, name: [label, project, place].filter(Boolean).join(' · '), title: title ?? project ?? label, kind, label, project, place, cwd: cwd || null,
       lastActive: iso(min), live, waiting, itemIds,
     });
     const revs = (n, gone = []) => Array.from({ length: n }, (_, i) => ({ rev: i + 1, at: iso((n - i) * 7 + 1), available: !gone.includes(i + 1) }));
@@ -143,9 +144,9 @@
       version: '0.2.0', platform: 'darwin', userHome: home, setup: null,
       settings: { alwaysOnTop: false, lockView: false },
       sessions: [
-        sess('omp:7f3a', 'omp', 'omp', 'website', 'herdr t13c', 0.2, true, true, ['i1', 'i2', 'i3'], home + '/Projects/website'),
+        sess('omp:7f3a', 'omp', 'omp', 'website', 'website / 1', 0.2, true, true, ['i1', 'i2', 'i3'], home + '/Projects/website', '📈 SALES: 월별 매출 차트 다듬기'),
         sess('claude:c21', 'claude', 'Claude Code', 'peek', 't21', 1.4, true, false, ['i4', 'i5'], home + '/Projects/side/peek'),
-        sess('codex:b9', 'codex', 'Codex', 'quant-lab', 'build-box', 1500, false, false, ['i6', 'i7', 'i8', 'i9', 'i10', 'i11', 'i12'], home + '/Projects/quant-lab'),
+        sess('codex:b9', 'codex', 'Codex', 'quant-lab', 'build-box', 1500, false, false, ['i6', 'i7', 'i8', 'i9', 'i10', 'i11', 'i12'], home + '/Projects/quant-lab', 'Backtest the Q3 momentum strategy'),
         sess('custom:hermes', 'custom', 'Hermes', 'infra', null, 400, false, false, ['i14'], home + '/infra'),
         sess('manual', 'manual', '직접 연 파일', null, null, 2880, false, false, ['i13'], null),
       ],

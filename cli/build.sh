@@ -4,7 +4,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-version=${VERSION:-0.5.0}
+version=${VERSION:-0.5.1}
 rm -rf ../app/resources/bin
 for target in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64 linux/amd64 linux/arm64; do
   goos=${target%/*}

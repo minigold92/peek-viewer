@@ -140,6 +140,10 @@ peek deck.html --wait --json                 # 다 뜨면 콘솔 오류 받기
 | Herdr 터미널 | `HC_TERMINAL_ID`(패널 위치도 함께, 예: `website / 2`) |
 | 그 밖 | `PEEK_AGENT=<이름>`, 묶음 이름은 `PEEK_SESSION`이나 `--session` |
 
+묶음 머리에는 에이전트 이름이 아니라 그 세션이 하는 일이 크게 뜹니다. omp의 세션 제목(`PI_SESSION_FILE`), Codex의 스레드
+이름(`~/.codex/session_index.jsonl`)을 쓰고, 없으면 직접 이름 붙인 Herdr 탭, 그것도 없으면 프로젝트 폴더 이름을 씁니다.
+`--session "이름"`을 주면 그 이름이 우선합니다.
+
 </details>
 
 ## 창 쓰는 법

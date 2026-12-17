@@ -164,12 +164,14 @@ function avatar(s, size = '') {
   return `<span class="av ${cls}${size ? ` ${size}` : ''}" aria-hidden="true">${esc(ch)}</span>`;
 }
 
+/** label: the agent ("omp"); title: what its session is doing (see sessionTitle in store.js), the part that tells sessions apart. */
 function sender(it) {
   const s = sessionOf(it);
   const label = s.label || s.name || '?';
-  const rest = [s.project, s.place, it?.updated ? rel(it.updated) : ''].filter(Boolean).join(' · ');
-  const tip = [s.name || label, s.cwd, it?.updated ? `보냄 ${rel(it.updated, true)}` : ''].filter(Boolean).join('\n');
-  return { s, label, rest, tip };
+  const title = s.title || label;
+  const rest = [title !== label ? label : '', it?.updated ? rel(it.updated) : ''].filter(Boolean).join(' · ');
+  const tip = [title, `${label} · ${[s.project, s.place].filter(Boolean).join(' · ')}`, s.cwd, it?.updated ? `보냄 ${rel(it.updated, true)}` : ''].filter(Boolean).join('\n');
+  return { s, label, title, rest, tip };
 }
 
 const badge = (it) => `<span class="badge k-${kindOf(it)}">${BADGE[kindOf(it)]}</span>`;
@@ -235,7 +237,7 @@ function mruIds() {
 function crumbHtml() {
   const it = M.cur;
   if (!it) return '<span class="crumb-empty">peek</span>';
-  const { s, label, rest, tip } = sender(it);
+  const { s, title, rest, tip } = sender(it);
   const revs = it.revisions ?? [];
   const multi = revs.length > 1;
   const shown = M.curRev ?? it.revision ?? 1;
@@ -250,7 +252,7 @@ function crumbHtml() {
       ? `<button id="btn-rev" class="crumb-rev${nameTxt ? ' named' : ''}${old ? ' old' : ''}" aria-haspopup="menu" title="버전 기록">${inner}${I.chev}</button>`
       : `<span class="crumb-rev plain${nameTxt ? ' named' : ''}">${inner}</span>`;
   }
-  const from = `<span class="from" title="${esc(tip)}">${avatar(s, 'sm')}<span class="from-label">${esc(label)}</span>${rest ? `<span class="from-rest"> · ${esc(rest)}</span>` : ''}</span>`;
+  const from = `<span class="from" title="${esc(tip)}">${avatar(s, 'sm')}<span class="from-label">${esc(title)}</span>${rest ? `<span class="from-rest"> · ${esc(rest)}</span>` : ''}</span>`;
   return `${badge(it)}<span class="crumb-title" title="${esc(it.path ?? it.url ?? '')}">${esc(it.title)}</span>${rev}<span class="grow"></span>${from}`;
 }
 
@@ -349,7 +351,11 @@ function groupInfo(g) {
   const unread = g.ids.filter((id) => items[id].unread).length;
   if (g.pinned) return { label: '고정', sub: '', live: false, waiting: false, unread, total: g.ids.length };
   const s = g.session;
-  return { label: s.label || s.name || '?', sub: [s.project, s.place].filter(Boolean).join(' · '), live: Boolean(s.live), waiting: Boolean(s.waiting), unread, total: g.ids.length };
+  const agent = s.label || s.name || '?';
+  const label = s.title || agent;
+  // the agent and where it runs go small underneath; the project only if the title isn't already it
+  const sub = [agent !== label ? agent : '', s.project !== label ? s.project : '', s.place].filter(Boolean).join(' · ');
+  return { label, sub, live: Boolean(s.live), waiting: Boolean(s.waiting), unread, total: g.ids.length };
 }
 
 /** Waiting for a note wins over "just sent": it is the one that needs the person. */
@@ -359,7 +365,18 @@ function statusHtml(s) {
   return '';
 }
 
-const sessionTip = (s) => [s.name, s.cwd, s.waiting ? '메모 기다리는 중' : '', s.live ? '방금 보냄' : ''].filter(Boolean).join('\n');
+const sessionTip = (s) => [s.title, s.name, s.cwd, s.waiting ? '메모 기다리는 중' : '', s.live ? '방금 보냄' : ''].filter(Boolean).join('\n');
+
+/**
+ * A few characters under a rail avatar. omp titles start with a short tag ("🖼️ PREV: Improve layout" → "PREV"),
+ * which is made for this; otherwise the first word that isn't a number ("2026-12-16-meetup" → "meetup").
+ */
+function railCaption(s) {
+  const full = String(s.title || s.project || s.place || s.label || '?').trim();
+  const tag = /^[^\p{L}\p{N}]*([\p{L}\p{N}][\p{L}\p{N}_-]{0,7}):/u.exec(full)?.[1];
+  const word = tag ?? full.split(/[\s\-_.·/:]+/).find((w) => /\p{L}/u.test(w)) ?? full;
+  return [...word].slice(0, 5).join('');
+}
 
 function headHtml(g, folded) {
   const info = groupInfo(g);
@@ -416,18 +433,11 @@ function railHtml() {
   for (const g of groups) for (const id of g.ids) keyOf.set(id, g.key);
   const curKey = keyOf.get(M.cur?.id);
   const otherKey = M.split ? keyOf.get(M.pane[M.other]?.id) : undefined;
-  // Every agent of a kind has the same face, so a caption under it tells sessions apart:
-  // the session's own name, else its project, numbered when two share one.
+  // Every agent of a kind has the same face, so a caption under it tells sessions apart, numbered when two share one.
   const seen = new Map();
   const captions = groups.map((g) => {
     if (g.pinned) return '고정';
-    const s = g.session;
-    // the CLI names agent sessions "omp · project · place"; only a name the person chose (--session) is used
-    const own = s.name && s.name !== 'unknown' && !s.name.startsWith(`${s.label} · `) && s.name !== s.project ? s.name : '';
-    const full = String(own || s.project || s.place || s.label || '?').trim();
-    // "2026-12-16-meetup" → "meetup", "peek-fx" → "peek": the first word that isn't a number
-    const word = full.split(/[\s\-_.·/]+/).find((w) => w && !/^\d+$/.test(w)) ?? full;
-    const base = [...word].slice(0, 5).join('');
+    const base = railCaption(g.session);
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     return n > 1 ? `${base}${n}` : base;
@@ -556,12 +566,12 @@ function statusOf(side) {
 function paneHeadHtml(side, p, it) {
   const close = M.cmp ? '' : `<button class="ph-x" data-act="close-pane" title="이 칸 닫기" aria-label="이 칸 닫기">${I.x}</button>`;
   if (!it) return `<span class="ph-empty">${paneWord(side)} 칸 · 비어 있음</span><span class="grow"></span>${close}`;
-  const { s, label, tip } = sender(it);
+  const { s, title, tip } = sender(it);
   let rev = '';
   if (M.cmp) rev = `<span class="ph-rev${side === 'left' ? ' old' : ''}">r${p.rev ?? it.revision} ${side === 'left' ? '이전' : '최신'}</span>`;
   else if (p.rev != null && p.rev !== it.revision) rev = `<span class="ph-rev old">r${p.rev}</span>`;
   else if (it.revision > 1) rev = `<span class="ph-rev">r${it.revision}</span>`;
-  return `${badge(it)}<span class="ph-title" title="${esc(it.path ?? it.url ?? '')}">${esc(it.title)}</span>${rev}<span class="grow"></span><span class="ph-from" title="${esc(tip)}">${avatar(s, 'xs')}<span class="ph-label">${esc(label)}</span></span>${close}`;
+  return `${badge(it)}<span class="ph-title" title="${esc(it.path ?? it.url ?? '')}">${esc(it.title)}</span>${rev}<span class="grow"></span><span class="ph-from" title="${esc(tip)}">${avatar(s, 'xs')}<span class="ph-label">${esc(title)}</span></span>${close}`;
 }
 
 function bandHtml(p, it) {
@@ -886,7 +896,7 @@ function paletteRows() {
     const score = scoreOf(tokens, [
       [nrm(it.title), 1],
       [nrm(fileName(it)), 0.9],
-      [nrm([s.label, s.name, s.project, s.place].filter(Boolean).join(' ')), 0.6],
+      [nrm([s.title, s.label, s.name, s.project, s.place].filter(Boolean).join(' ')), 0.6],
       [nrm(it.path ?? it.url), 0.45],
     ]);
     if (score > 0) hits.push({ type: 'item', id: it.id, score, at: Date.parse(it.updated) || 0 });
@@ -908,11 +918,10 @@ function palRowHtml(r, i) {
     return `<div class="pal-row cmd${active}" data-i="${i}" role="option"><span class="pal-ic">${c.icon}</span><span class="pal-main"><span class="pal-title">${esc(c.label)}</span>${c.sub ? `<span class="pal-sub">${esc(c.sub)}</span>` : ''}</span>${c.tag ? `<span class="pal-tag${c.on ? ' on' : ''}">${esc(c.tag)}</span>` : ''}${c.hint ? `<kbd>${esc(c.hint)}</kbd>` : ''}</div>`;
   }
   const it = state.items[r.id];
-  const { s, label } = sender(it);
+  const { s, title } = sender(it);
   const open = M.pane.left?.id === it.id || M.pane.right?.id === it.id;
   const sub = it.path ? `${fileName(it)} · ${shortPath(dirOf(it.path))}` : it.url;
-  const from = [label, s.project].filter(Boolean).join(' · ');
-  return `<div class="pal-row${active}" data-i="${i}" role="option">${badge(it)}<span class="pal-main"><span class="pal-title">${esc(it.title)}</span><span class="pal-sub">${esc(sub)}</span></span>${open ? '<span class="pal-tag on">열림</span>' : ''}<span class="pal-from">${avatar(s, 'sm')}<span>${esc(from)}</span></span></div>`;
+  return `<div class="pal-row${active}" data-i="${i}" role="option">${badge(it)}<span class="pal-main"><span class="pal-title">${esc(it.title)}</span><span class="pal-sub">${esc(sub)}</span></span>${open ? '<span class="pal-tag on">열림</span>' : ''}<span class="pal-from">${avatar(s, 'sm')}<span>${esc(title)}</span></span></div>`;
 }
 
 function renderPalette(keepScroll = true) {
@@ -1025,8 +1034,8 @@ function renderSwitcher() {
     .map((id, i) => {
       const it = state.items?.[id];
       if (!it) return '';
-      const { s, label } = sender(it);
-      return `<div class="sw-row${i === sw.idx ? ' active' : ''}" data-i="${i}">${avatar(s, 'md')}${badge(it)}<span class="sw-main"><span class="sw-title">${esc(it.title)}</span><span class="sw-sub">${esc([label, s.project].filter(Boolean).join(' · '))}</span></span>${i === 0 ? '<span class="pal-tag">보는 중</span>' : ''}</div>`;
+      const { s, title } = sender(it);
+      return `<div class="sw-row${i === sw.idx ? ' active' : ''}" data-i="${i}">${avatar(s, 'md')}${badge(it)}<span class="sw-main"><span class="sw-title">${esc(it.title)}</span><span class="sw-sub">${esc(title)}</span></span>${i === 0 ? '<span class="pal-tag">보는 중</span>' : ''}</div>`;
     })
     .join('');
   list.querySelector('.sw-row.active')?.scrollIntoView({ block: 'nearest' });

@@ -140,6 +140,10 @@ unsupported · `5` timeout · `6` auth failed (reopen the app).
 | Herdr terminal | `HC_TERMINAL_ID` (plus the pane's place, e.g. `website / 2`) |
 | Anything else | `PEEK_AGENT=<name>`; `PEEK_SESSION` or `--session` to set the group |
 
+Each group is headed by what the session is doing, not just which agent it is: omp's session title (from `PI_SESSION_FILE`),
+Codex's thread name (from `~/.codex/session_index.jsonl`), else a Herdr tab you named, else the project folder.
+`--session "name"` overrides all of them.
+
 </details>
 
 ## The window

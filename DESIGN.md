@@ -25,7 +25,7 @@
 |---|---|---|
 | `ping` | `{}` | `{"version":"0.1.0","pid":123,"window":{"visible","focused","minimized","bounds","preview"}}` |
 | `show` | `{"items":[{"path":"/abs"}\|{"url":"https://…"}],"title"?:str,"session":{"id":str,"name":str,"cwd":str},"focus":bool,"root"?:"/abs","wait":bool}` | `{"cursor":int,"items":[{"id":str,"path"?:str,"url"?:str,"kind":str,"revision":int,"status":"accepted"\|"rendered"\|"error"\|"timeout"\|"superseded","shown":bool,"errors"?:[str]}]}` (`cursor`: 지금까지의 마지막 메모 cursor, `notes --after`에 넘김) |
-| `list` | `{"session"?:str,"all"?:bool}` | `{"items":[{"id","path","url","kind","title","session","added","updated","pinned","shown"}]}` (시간은 RFC3339) |
+| `list` | `{"session"?:str,"all"?:bool}` | `{"items":[{"id","path","url","kind","title","session","sessionName","sessionTitle","agent","added","updated","pinned","shown"}]}` (시간은 RFC3339, `sessionTitle`은 7.1의 표시 제목) |
 | `notes` | `{"id"?:str,"session"?:str,"after"?:int,"wait":bool,"timeout":초}` | `{"status":"received"\|"empty"\|"timeout","cursor":int,"notes":[{"note_id","artifact_id","path","revision","text","created","cursor"}]}` |
 | `open` | `{"focus":bool}` | `{}` 창을 보이게 한다 |
 | `dock` | `{"app"?:str(기본 "Herdr"),"side"?:"right"\|"left","ratio"?:0.2~0.8,"toggle":bool,"off":bool}` | `{"docked":bool,"target":bool,"resized":bool,"overlap":bool,"bounds"?}` 그 앱 창 옆에 붙이기. 화면 몫 `ratio`(기본 0.4)를 peek이 갖고 그 앱 창은 줄인다(macOS 전체 화면이면 풀고, 떼면 되돌림). 줄이지 못하면 겹쳐 띄움(`overlap`). `toggle`이고 붙어 있으면 떼고 peek을 숨긴다. macOS CLI는 `exec:true`와 `target`(창 위치, AX로 읽음)을 보내고, 앱은 옮길 위치 `move`(떼기면 `restore`)만 돌려준다. CLI가 System Events로 창을 옮긴 뒤 `dock-commit {"resized":bool}`로 결과를 알린다(손쉬운 사용 권한은 CLI를 실행한 앱의 것을 쓴다) |
@@ -90,7 +90,7 @@ peek ping | version | help
 
 ### 7.1 보낸 에이전트 (CLI가 판별해 `show.session.agent`로 보냄)
 
-`session`: `{"id","name","cwd","project","agent":{"kind","label","session_id"?,"terminal"?,"place"?}}`
+`session`: `{"id","name","title"?,"cwd","project","agent":{"kind","label","session_id"?,"terminal"?,"place"?}}`
 
 - `kind` 판별 순서: `PEEK_AGENT`(사용자 지정 이름, kind `custom`) > `OMPCODE=1` 또는 `PI_SESSION_ID`(omp) >
   `CODEX_THREAD_ID`/`CODEX_SESSION_ID`(codex) > `CLAUDECODE=1`(claude) > `HC_TERMINAL_ID`(terminal) > `cli`.
@@ -101,6 +101,12 @@ peek ping | version | help
 - `project`: cwd에서 위로 올라가며 찾은 `.git`이 있는 폴더 이름, 없으면 cwd 폴더 이름.
 - 세션 `id`: `--session` > `PEEK_SESSION` > `<kind>:<session_id>` > `herdr:<terminal>` > cwd.
 - 세션 `name`: `--session` 값, 없으면 `<label> · <project>` 뒤에 ` · <place 또는 terminal>`.
+- 세션 `title`: 에이전트가 그 세션에 붙여 둔 제목. 호출마다 다시 읽어 이름이 바뀌면 따라간다. omp는 `PI_SESSION_FILE` 첫 줄의
+  `{"type":"title","title"}`, Codex는 `$CODEX_HOME/session_index.jsonl`(기본 `~/.codex`) 끝 1 MiB에서 그 스레드의 마지막
+  `thread_name`. Claude Code는 읽을 제목이 없어 생략. 공백을 줄이고 160자로 자른다.
+- 목록에 보이는 제목(앱의 `sessionTitle`): 사람이 붙인 `--session` 이름 > 에이전트 제목 > 숫자가 아닌 Herdr 탭 이름(`place`의
+  ` / ` 뒤) > `project` > `label`. 묶음 머리는 이 제목을 크게, 에이전트·폴더·위치를 작게 보인다. 좁은 레일 캡션은 omp 제목의
+  태그(`🖼️ PREV: …` → `PREV`), 없으면 숫자가 아닌 첫 단어 5자.
 - 앱에서 직접 연 파일(끌어다 놓기, 열기 메뉴)은 kind `manual`, label `직접 연 파일`, id `manual`.
 
 ### 7.2 앱 → UI 상태 (`state` 이벤트와 `invoke('state')` 응답)
@@ -108,7 +114,7 @@ peek ping | version | help
 ```
 {
   version, platform, userHome, setup, settings: { alwaysOnTop, lockView },
-  sessions: [ { id, name, kind, label, project, place, cwd,
+  sessions: [ { id, name, title, kind, label, project, place, cwd,   // title: 7.1의 표시 제목
                 lastActive: ISO, live: bool,      // 2분 안에 보냄
                 waiting: bool,                    // 이 세션 항목에 notes --wait 대기 중
                 itemIds: [id…] } ],               // 세션 안 최신순. sessions는 lastActive 최신순

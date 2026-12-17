@@ -1,17 +1,22 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 type session struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
+	Title   string `json:"title,omitempty"` // what the agent says the session is doing, when it keeps one
 	Cwd     string `json:"cwd"`
 	Project string `json:"project"`
 	Agent   agent  `json:"agent"`
@@ -80,7 +85,97 @@ func resolveSession(cwd, flag string) session {
 			name += " · " + a.Terminal
 		}
 	}
-	return session{ID: sessionID(cwd, flag, a), Name: name, Cwd: cwd, Project: project, Agent: a}
+	return session{ID: sessionID(cwd, flag, a), Name: name, Title: agentTitle(a), Cwd: cwd, Project: project, Agent: a}
+}
+
+// agentTitle reads the title the agent keeps for its own session: omp writes it as the first line of
+// its session file, Codex keeps thread names in session_index.jsonl. Claude Code keeps none we can read.
+// Read again on every call, so the list follows the title as the agent renames the session.
+func agentTitle(a agent) string {
+	switch a.Kind {
+	case "omp":
+		return ompTitle(os.Getenv("PI_SESSION_FILE"))
+	case "codex":
+		codexHome := os.Getenv("CODEX_HOME")
+		if codexHome == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return ""
+			}
+			codexHome = filepath.Join(home, ".codex")
+		}
+		return codexTitle(filepath.Join(codexHome, "session_index.jsonl"), a.SessionID)
+	}
+	return ""
+}
+
+func cleanTitle(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 160 {
+		s = string(r[:160])
+	}
+	return s
+}
+
+// ompTitle: {"type":"title","title":"🖼️ PREV: Improve vertical layout"} on the file's first line.
+func ompTitle(file string) string {
+	if file == "" {
+		return ""
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	line, err := bufio.NewReader(io.LimitReader(f, 16<<10)).ReadBytes('\n')
+	if err != nil && len(line) == 0 {
+		return ""
+	}
+	var head struct {
+		Type  string `json:"type"`
+		Title string `json:"title"`
+	}
+	if json.Unmarshal(line, &head) != nil || head.Type != "title" {
+		return ""
+	}
+	return cleanTitle(head.Title)
+}
+
+// codexTitle: the last {"id":<thread>,"thread_name":...} line wins (renames append). Only the file's tail is read.
+func codexTitle(file, id string) string {
+	if id == "" {
+		return ""
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	const tail = 1 << 20
+	if st, err := f.Stat(); err == nil && st.Size() > tail {
+		if _, err := f.Seek(st.Size()-tail, io.SeekStart); err != nil {
+			return ""
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, tail))
+	if err != nil {
+		return ""
+	}
+	needle := []byte(`"` + id + `"`)
+	title := ""
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		if !bytes.Contains(line, needle) {
+			continue
+		}
+		var e struct {
+			ID   string `json:"id"`
+			Name string `json:"thread_name"`
+		}
+		if json.Unmarshal(line, &e) == nil && e.ID == id && strings.TrimSpace(e.Name) != "" {
+			title = e.Name
+		}
+	}
+	return cleanTitle(title)
 }
 
 func projectName(cwd string) string {

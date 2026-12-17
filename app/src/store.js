@@ -55,6 +55,7 @@ export function normaliseSession(s) {
   return {
     id: str(o.id, 512) ?? 'unknown',
     name: str(o.name) ?? project ?? 'unknown',
+    title: str(o.title, 160),
     kind,
     label: str(a.label, 80) ?? kind,
     project,
@@ -63,6 +64,17 @@ export function normaliseSession(s) {
     agentSession: str(a.session_id, 200),
     cwd,
   };
+}
+
+/**
+ * The line that tells sessions apart in the list: a name the person chose (`--session`), else the title the
+ * agent keeps for its session (omp, Codex), else a Herdr tab the person named, else the project folder.
+ */
+export function sessionTitle(s) {
+  const own = s.name && s.name !== 'unknown' && !s.name.startsWith(`${s.label} · `) && s.name !== s.project ? s.name : null;
+  const tab = s.place?.includes(' / ') ? s.place.split(' / ').pop().trim() : null;
+  const namedTab = tab && !/^\d+$/.test(tab) && tab !== s.project ? tab : null;
+  return own ?? s.title ?? namedTab ?? s.project ?? s.label ?? '?';
 }
 
 /** Items, sessions, revisions, notes and settings. Persists to <home>/state.json and notes.jsonl. */

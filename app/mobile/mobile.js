@@ -234,8 +234,9 @@ function paintAvatar(el, s, size) {
 function sender(it) {
   const s = sessionOf(it);
   const label = s.label || s.name || '?';
-  const rest = [s.project, s.place, it?.updated ? rel(it.updated, true) : ''].filter(Boolean).join(' · ');
-  return { s, label, rest };
+  const title = s.title || label;
+  const rest = [title !== label ? label : '', it?.updated ? rel(it.updated, true) : ''].filter(Boolean).join(' · ');
+  return { s, label, title, rest };
 }
 
 const badge = (it) => h('span', { class: `badge k-${kindOf(it)}` }, BADGE[kindOf(it)]);
@@ -246,7 +247,7 @@ function groups() {
   const tokens = nrm(query).split(/\s+/).filter(Boolean);
   const hay = (it) => {
     const s = sessionOf(it);
-    return nrm([it.title, it.path, it.url, s.label, s.name, s.project, s.place, BADGE[kindOf(it)]].filter(Boolean).join('\n'));
+    return nrm([it.title, it.path, it.url, s.title, s.label, s.name, s.project, s.place, BADGE[kindOf(it)]].filter(Boolean).join('\n'));
   };
   const ok = (it) => !tokens.length || tokens.every((t) => hay(it).includes(t));
   const out = [];
@@ -296,13 +297,15 @@ function headEl(g, folded) {
     return h('button', common, h('span', { class: 'g-ic' }, icon('pin')), h('span', { class: 'g-text' }, h('span', { class: 'g-name' }, '고정')), count, h('span', { class: 'g-chev' }, icon('chev')));
   }
   const s = g.session;
-  const sub = [s.project, s.place].filter(Boolean).join(' · ');
+  const agent = s.label || s.name || '?';
+  const name = s.title || agent;
+  const sub = [agent !== name ? agent : '', s.project !== name ? s.project : '', s.place].filter(Boolean).join(' · ');
   let status = null;
   if (s.waiting) status = h('span', { class: 'wait' }, '메모 대기');
   else if (isLive(s)) status = h('span', { class: 'live', role: 'img', 'aria-label': '방금 보냄' });
   return h('button', common,
     avatar(s),
-    h('span', { class: 'g-text' }, h('span', { class: 'g-name ellip' }, s.label || s.name || '?'), sub ? h('span', { class: 'g-sub ellip' }, sub) : null),
+    h('span', { class: 'g-text' }, h('span', { class: 'g-name ellip' }, name), sub ? h('span', { class: 'g-sub ellip' }, sub) : null),
     status, folded ? count : null, h('span', { class: 'g-chev' }, icon('chev')));
 }
 
@@ -485,9 +488,9 @@ function renderBar(it) {
   $('bar-badge').className = `badge k-${k}`;
   $('bar-badge').textContent = BADGE[k];
   $('bar-name').textContent = titleOf(it);
-  const { s, label, rest } = sender(it);
+  const { s, title, rest } = sender(it);
   paintAvatar($('bar-av'), s, 'xs');
-  $('bar-from').replaceChildren(h('b', null, label), rest ? ` · ${rest}` : '');
+  $('bar-from').replaceChildren(h('b', null, title), rest ? ` · ${rest}` : '');
   const revs = it.revisions ?? [];
   const multi = revs.length > 1;
   const shown = cur.viewRev ?? it.revision ?? 1;

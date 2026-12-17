@@ -30,7 +30,7 @@ func listener(t *testing.T) (string, *net.UnixListener) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("PEEK_HOME", home)
-	for _, key := range []string{"PEEK_SESSION", "PEEK_AGENT", "OMPCODE", "PI_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CLAUDECODE", "HC_TERMINAL_ID"} {
+	for _, key := range []string{"PEEK_SESSION", "PEEK_AGENT", "OMPCODE", "PI_SESSION_ID", "PI_SESSION_FILE", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_HOME", "CLAUDECODE", "HC_TERMINAL_ID"} {
 		t.Setenv(key, "")
 	}
 	shortDir, err := os.MkdirTemp("/tmp", "peek-") // Keep Darwin's sockaddr_un path short.

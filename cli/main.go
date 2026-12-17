@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var version = "0.5.0"
+var version = "0.5.1"
 
 type streams struct {
 	in       io.Reader
