@@ -56,10 +56,14 @@ function rawGet(origin, pathname, extraHeaders) {
   });
 }
 
-async function stop(proc) {
-  if (!proc?.pid || proc.exitCode !== null || proc.signalCode !== null) return;
-  const exited = once(proc, 'exit', { signal: AbortSignal.timeout(5000) });
-  proc.kill('SIGKILL');
+/** group: the process was spawned detached (POSIX), so its helpers share its process group and die with it. */
+async function stop(proc, { group = false } = {}) {
+  if (!proc?.pid) return;
+  const running = proc.exitCode === null && proc.signalCode === null;
+  const exited = running ? once(proc, 'exit', { signal: AbortSignal.timeout(5000) }) : null;
+  if (group && process.platform !== 'win32') {
+    try { process.kill(-proc.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+  } else if (running) proc.kill('SIGKILL');
   await exited;
 }
 
@@ -549,7 +553,7 @@ Promise.all([...requests, xhr, socket]).then(result => { document.title = result
   assert.equal((await state()).items[other.id].unread, false);
   console.log('PASS URL items stay desktop-only and authenticated reads clear unread');
 
-  chrome = spawn(CHROME, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--headless=new', '--hide-scrollbars', '--no-first-run', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+  chrome = spawn(CHROME, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--headless=new', '--hide-scrollbars', '--no-first-run', '--disable-gpu', 'about:blank'], { stdio: 'ignore', detached: process.platform !== 'win32' });
   await once(chrome, 'spawn');
   const cdp = await chromeSession(chrome);
   ws = cdp.ws;
@@ -591,7 +595,7 @@ Promise.all([...requests, xhr, socket]).then(result => { document.title = result
 } finally {
   sseAbort?.abort();
   ws?.close();
-  await Promise.all([stop(chrome), stop(appProc)]);
-  // Chrome's helper processes outlive the killed browser for a moment and keep writing into the profile
+  // Chrome's helpers outlive a killed browser and keep writing into the profile, so the whole group goes
+  await Promise.all([stop(chrome, { group: true }), stop(appProc)]);
   rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }
