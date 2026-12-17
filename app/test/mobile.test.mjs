@@ -592,5 +592,6 @@ Promise.all([...requests, xhr, socket]).then(result => { document.title = result
   sseAbort?.abort();
   ws?.close();
   await Promise.all([stop(chrome), stop(appProc)]);
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  // Chrome's helper processes outlive the killed browser for a moment and keep writing into the profile
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }
